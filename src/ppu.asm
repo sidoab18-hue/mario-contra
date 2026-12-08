@@ -59,7 +59,9 @@ ppu_enable:
         rts
 
 ; ------------------------------------------------------------
-; ppu_build_level : 960 nametable bytes -> $2000
+; ppu_build_level : 960 nametable bytes + 64 attribute bytes -> $2000/$23C0
+;   The 32x30 field is uploaded page by page (256-byte batches), which keeps
+;   the loop 8-bit while still moving all 960 bytes.
 ; ------------------------------------------------------------
 ppu_build_level:
         lda #$20
@@ -67,12 +69,38 @@ ppu_build_level:
         lda #$00
         sta ppu_lo
         jsr ppu_addr_set
-        ldx #0
-@w:     lda level_nt,x
+        lda #0
+        sta level_idx
+        lda #(LEVEL_ROWS * LEVEL_COLS) / 256 ; 960/256 = 3 full pages (768 bytes)
+        sta level_pages
+        ; 960 bytes = 3 x 256 + 192: the tail is a fixed extra run
+@page:  ldx #0
+@b:     ldy level_idx
+        lda level_nt,y
         sta PPUDATA
+        inc level_idx
         inx
-        cpx #240                     ; 240 bytes per page: 32 pages of 30 rows
-        bne @w
+        bne @b
+        dec level_pages
+        bne @page
+        ldx #192                             ; remaining 192 bytes (row 24..29)
+@tail:  ldy level_idx
+        lda level_nt,y
+        sta PPUDATA
+        inc level_idx
+        dex
+        bne @tail
+        ; ---- attribute table: uniform palette 0, 64 bytes at $23C0 ----
+        lda #$23
+        sta ppu_hi
+        lda #$C0
+        sta ppu_lo
+        jsr ppu_addr_set
+        ldx #64
+        lda #$00
+@at:    sta PPUDATA
+        dex
+        bne @at
         rts
 
 ; ------------------------------------------------------------
@@ -82,7 +110,8 @@ vblank_service:
         lda #0
         sta OAMADDR
         lda #>OAM_SHADOW
-        sta OAMDATA
+        sta OAMDMA                   ; $4014: fast DMA, the only sane way to
+                                     ; move 256 bytes of OAM during vblank
         ldx #0
         lda hud_qidx
         beq @done

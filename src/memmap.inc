@@ -10,6 +10,7 @@ PPUMASK   = $2001
 PPUSTATUS = $2002
 OAMADDR   = $2003
 OAMDATA   = $2004
+OAMDMA    = $4014
 PPUSCROLL = $2005
 PPUADDR   = $2006
 PPUDATA   = $2007
@@ -52,6 +53,8 @@ wrk_hi        = $1E
 nt_ptr        = $F5           ; 2 bytes: nametable read pointer (collision)
 line_mark     = $F8           ; scratch: scanline currently being counted
 line_count    = $F9           ; scratch: sprites seen on that scanline
+level_idx     = $FA           ; scratch: level upload cursor (0..959)
+level_pages   = $FB           ; scratch: level upload page counter
 
 ; ---- player (16-bit 8.8 fixed point world position) ----
 p_x_lo        = $20
