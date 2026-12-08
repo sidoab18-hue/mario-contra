@@ -87,7 +87,17 @@ jobs:
           GDRIVE_ACCESS_TOKEN: ${{ secrets.GDRIVE_ACCESS_TOKEN }}
         run: python3 tools/ci/pull_reference.py
       - name: upload verification report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: reference-verification
           path: evidence/reference/report.json
+      - name: fail when the reference was reachable but invalid
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          r = json.load(open('evidence/reference/report.json'))
+          print('status:', r.get('status'))
+          if r.get('status') == 'failed':
+              sys.exit(1)
+          PY

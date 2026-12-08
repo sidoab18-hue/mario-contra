@@ -20,6 +20,6 @@ if [ ! -x "$ASM6F_DEST" ]; then
   rm -rf "$WORK"
 fi
 echo "ASM6F=$ASM6F_DEST"
-"$ASM6F_DEST" 2>&1 | head -2
+"$ASM6F_DEST" 2>&1 | head -2 || true
 echo "fceux: $(fceux --help 2>&1 | head -1)"
 echo "ffmpeg: $(ffmpeg -version | head -1)"

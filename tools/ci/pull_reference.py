@@ -131,10 +131,22 @@ def main():
                         'used to validate the target format and packing contract',
             }
 
+    # explicit, machine-readable outcome (never a silent pass)
+    if 'verification' in report and not report.get('errors'):
+        report['status'] = 'verified'
+    elif not (token or key):
+        report['status'] = 'blocked_missing_secret'
+        report['how_to_enable'] = (
+            'add repository secret GDRIVE_ACCESS_TOKEN (OAuth, drive.readonly) '
+            'or GDRIVE_API_KEY (API key with Drive API enabled) so the workflow '
+            'can pull the reference file; public anonymous downloads of this '
+            'file are blocked by Google (403)')
+    else:
+        report['status'] = 'failed'
     json.dump(report, open(os.path.join(OUT_DIR, 'report.json'), 'w'), indent=1)
     print(json.dumps(report, indent=1))
-    if report.get('errors') or 'download_error' in report:
-        sys.exit(1)
+    print('reference status: ' + report['status'])
+    sys.exit(0 if report['status'] in ('verified', 'blocked_missing_secret') else 1)
 
 
 if __name__ == '__main__':
