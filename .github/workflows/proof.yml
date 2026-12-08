@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - name: install the toolchain (asm6f, fceux, ffmpeg) inside the runner
-        timeout-minutes: 12
+        timeout-minutes: 18
         run: bash tools/ci/install_toolchain.sh
       - name: build assets + ROM
         timeout-minutes: 8
