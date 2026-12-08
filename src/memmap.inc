@@ -49,8 +49,7 @@ ppu_lo        = $1B
 ppu_hi        = $1C
 wrk_lo        = $1D
 wrk_hi        = $1E
-wrk_x_hi      = $F5           ; scratch: nametable index overflow
-wrk_y_hi      = $F6           ; scratch: nametable page select
+nt_ptr        = $F5           ; 2 bytes: nametable read pointer (collision)
 
 ; ---- player (16-bit 8.8 fixed point world position) ----
 p_x_lo        = $20

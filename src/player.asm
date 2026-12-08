@@ -257,29 +257,25 @@ solid_at_point:
         bcs @sky
         cmp #5                       ; rows 0..4 = HUD, walkable-free zone
         bcc @sky
-        ; nametable index = row * 32 + column, but a row index above 7 needs
-        ; the 16-bit form: a bare 8-bit accumulate wrapped and made rows 8..29
-        ; read the top of the table (the floor was invisible to the collision).
-        lda #0
-        sta wrk_x_hi
+        ; address = level_nt + row*32, then index the column with Y.
+        ; A bare 8-bit accumulate wrapped for rows >= 8, which made the whole
+        ; floor invisible to the collision test.
+        lda #>level_nt               ; C = 0 before the accumulate
+        sta nt_ptr+1
         lda wrk_hi
         asl
         asl
         asl
         asl
-        asl
-        rol wrk_x_hi                 ; row * 32 as a 16-bit value
+        asl                          ; row*32; the last shift carries into C
         clc
-        adc wrk_lo
-        tax
-        lda wrk_x_hi
-        adc #0
-        sta wrk_y_hi                 ; +1 when the row index overflowed 8 bits
-        lda wrk_y_hi
-        beq @lo
-        lda level_nt+256,x
-        jmp is_solid
-@lo:    lda level_nt,x
+        adc #<level_nt
+        sta nt_ptr
+        lda nt_ptr+1
+        adc #0                       ; +1 when row*32 overflowed 8 bits
+        sta nt_ptr+1
+        ldy wrk_lo                   ; tile column
+        lda (nt_ptr),y
         jmp is_solid
 @sky:   lda #0
         rts
