@@ -21,11 +21,6 @@ local function rd(a) return memory.readbyte(a) end
 local function frames() return emu.framecount() end
 
 local EVID = os.getenv("MC_EVIDENCE") or "evidence"
-function write_apu()
-  local f = io.open(EVID .. "/apu_trace.csv", "wb")
-  f:write(table.concat(apu_lines, "\n") .. "\n")
-  f:close()
-end
 os.execute("mkdir -p " .. EVID .. "/frames")
 local function ev(name) return EVID .. "/" .. name end
 
@@ -47,6 +42,13 @@ end)
 if not ok_hooks then
   LOG_APU = false
   print("PROOF apu-hooks-unavailable: " .. tostring(hook_err))
+end
+
+local function write_apu()
+  local f = io.open(EVID .. "/apu_trace.csv", "wb")
+  if not f then return end
+  f:write(table.concat(apu_lines, "\n") .. "\n")
+  f:close()
 end
 
 -- ---------------- APU dump mode (diagnostic) ----------------
@@ -136,6 +138,13 @@ local function record(f)
         if v % 2 == 1 then r = r + 1 end v = math.floor(v / 2) end return r end)())
 end
 
+-- phase markers so the audio and the video can be cut at real events
+local phase = "idle"
+local phase_at = {}
+local function set_phase(name)
+  if phase ~= name then phase_at[name] = frames(); phase = name end
+end
+
 -- ---------------- scripted input ----------------
 local function pad(t)
   return {A = t[1] or false, B = t[2] or false, select = t[3] or false,
@@ -199,6 +208,11 @@ while frames() < total do
   end
 
   record(f)
+  do
+    local w = rd(R.cur_weapon)
+    local firing = (rd(R.muzzle_timer) ~= 0) or (rd(R.p_shoot_cd) ~= 0)
+    if firing then set_phase("fire_" .. w) else set_phase("weapon_" .. w) end
+  end
   if f % 3 == 0 then
     local name = string.format(ev("frames/frame_%04d.png"), f)
     local ok = pcall(function() gui.savescreenshotas(name) end)
@@ -235,13 +249,14 @@ local report = string.format([[
  "dummy_hp": [%d, %d, %d],
  "final_weapon": %d,
  "final_ammo": [%d, %d, %d],
- "events": [%s]
+ "events": [%s],
+ "phases": {%s}
 }
 ]], total, rd(R.frame_count), frames_written, switches, shots[1], shots[2], shots[3],
    rd(R.shots_total), rd(R.hits_total), rd(R.dry_clicks), max_line_all, #apu_lines - 1,
    rd(R.TG_HP), rd(R.TG_HP + 1), rd(R.TG_HP + 2), rd(R.cur_weapon),
    rd(R.wpn_ammo_pump), rd(R.wpn_ammo_ak), rd(R.wpn_ammo_smg),
-   table.concat(events, ","))
+   table.concat(events, ","), table.concat(ph, ", "))
 local rf = io.open(ev("proof_report.json"), "wb")
 rf:write(report)
 rf:close()
