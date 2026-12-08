@@ -8,9 +8,9 @@ can consume.
 
 | item | value |
 |---|---|
-| PRG | `$C000-$FFFF`, exactly **16384 bytes** (vectors at `$FFFA`) |
+| PRG | NROM-256, exactly **32768 bytes**: bank 0 `$8000-$BFFF` reserved, bank 1 `$C000-$FFFF` the game (vectors at `$FFFA`) |
 | CHR | **8192 bytes** = 2 × 4096 B tables, 8x8 **2bpp** tiles |
-| ROM file | 16 + 16384 + 8192 = **24592 bytes** (`build/mario-contra.nes`) |
+| ROM file | 16 + 32768 + 8192 = **40976 bytes** (`build/mario-contra.nes`), the same geometry as the reference ROM |
 | assemble | `asm6f -f -l main.asm build/mario-contra.nes build/labels.txt` |
 
 ## Repository layout (each unit is independent)

@@ -1,8 +1,9 @@
 ; ============================================================
-; mario-contra - iNES header + reset
-;   NROM-256 (mapper 0), 32 KiB PRG (2 banks), 8 KiB CHR
-;   PRG bank 0 = $8000-$BFFF (this file), bank 1 = $C000-$FFFF
-;   (main.asm) with NMI/RESET/IRQ vectors at $FFFA.
+; mario-contra - reset handler
+;   The iNES header is emitted once, in main.asm, right before .org $C000.
+;   NROM-256 (mapper 0): 32 KiB PRG, one 16 KiB window mirrored at
+;   $8000-$BFFF and $C000-$FFFF. Our code+data live at $C000-$FFFF, so every
+;   PRG reference is correct in both windows.
 ; ============================================================
         .inesprg 2
         .ineschr 1

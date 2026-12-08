@@ -2,8 +2,8 @@
 """
 check_rom.py - hard ROM contract checks (run in CI after asm6f).
 
-  1. size      : exactly 16 + 16384 + 8192 = 24592 bytes (iNES + 16 KiB PRG + 8 KiB CHR)
-  2. header    : "NES\\x1a", PRG banks = 1 (16384 bytes), CHR banks = 1, mapper 0
+  1. size      : exactly 16 + 32768 + 8192 = 40976 bytes (iNES + 32 KiB PRG + 8 KiB CHR)
+  2. header    : "NES\\x1a", PRG banks = 2 (32768 bytes), CHR banks = 1, mapper 0
   3. vectors   : NMI/RESET/IRQ at $FFFA-$FFFF inside $C000-$FFFF
   4. targets   : every label in build/address_manifest.json keeps its exact address
                  (this is the "address stability" gate across builds)
@@ -19,7 +19,7 @@ import os
 import re
 import sys
 
-PRG_SIZE = 16384
+PRG_SIZE = 32768
 CHR_SIZE = 8192
 TOTAL = 16 + PRG_SIZE + CHR_SIZE
 MANAGED_PREFIX = ('player_', 'weapon_', 'fire_weapon', 'bullet', 'bullets_', 'wpn_',
@@ -60,8 +60,8 @@ def main():
     prg_banks, chr_banks, flags6, flags7 = data[4], data[5], data[6], data[7]
     print(f'header: prg={prg_banks} ({prg_banks*16384} bytes) chr={chr_banks} '
           f'({chr_banks*8192} bytes) mapper={(flags6>>4)|(flags7&0xF0)} mirroring={flags6&1}')
-    if prg_banks != 1:
-        fails.append(f'PRG banks {prg_banks} != 1 (need exactly 16384 bytes)')
+    if prg_banks != 2:
+        fails.append(f'PRG banks {prg_banks} != 2 (need exactly 32768 bytes)')
     if chr_banks != 1:
         fails.append(f'CHR banks {chr_banks} != 1 (need 8192 bytes of 2bpp tiles)')
     if ((flags6 >> 4) | (flags7 & 0xF0)) != 0:
