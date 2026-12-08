@@ -33,6 +33,7 @@ jobs:
           # FCEUX runs the Lua in the emulator's own working directory, so every
           # path handed to it (memmap table, evidence output) is absolute.
           MC_MEMMAP="$PWD/build/memmap.lua" MC_EVIDENCE="$PWD/evidence" \
+          MC_LABELS="$PWD/build/labels.txt" \
           timeout 300 xvfb-run -a fceux \
             --loadlua "$PWD/tools/emu/run_proof.lua" \
             "$PWD/build/mario-contra.nes" > emu.log 2>&1
@@ -47,6 +48,19 @@ jobs:
             exit 1
           fi
           cat evidence/proof_report.json
+      - name: APU register dump (diagnostic)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          mkdir -p apu_probe/frames
+          MC_APU_DUMP=1 MC_MEMMAP="$PWD/build/memmap.lua" MC_EVIDENCE="$PWD/apu_probe" \
+            timeout 120 xvfb-run -a fceux --loadlua "$PWD/tools/emu/run_proof.lua" \
+            "$PWD/build/mario-contra.nes" > apu_dump.log 2>&1
+          echo "dump lines: $(wc -l < apu_probe/apu_trace.csv 2>/dev/null || echo 0)"
+          sort -t, -k2 -u apu_probe/apu_trace.csv 2>/dev/null | head -20
+          head -5 evidence/apu_trace.csv
+
       - name: synthesise APU audio from the real register trace
         run: |
           python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv \
@@ -89,7 +103,10 @@ jobs:
             evidence/video
             evidence/audio
             evidence/oam_audit.csv
+            evidence/timeline.csv
             evidence/apu_trace.csv
+            apu_dump.log
+            apu_probe
             evidence/proof_report.json
             evidence/audit_summary.md
             emu.log

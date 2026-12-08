@@ -21,6 +21,11 @@ local function rd(a) return memory.readbyte(a) end
 local function frames() return emu.framecount() end
 
 local EVID = os.getenv("MC_EVIDENCE") or "evidence"
+function write_apu()
+  local f = io.open(EVID .. "/apu_trace.csv", "wb")
+  f:write(table.concat(apu_lines, "\n") .. "\n")
+  f:close()
+end
 os.execute("mkdir -p " .. EVID .. "/frames")
 local function ev(name) return EVID .. "/" .. name end
 
@@ -42,6 +47,15 @@ end)
 if not ok_hooks then
   LOG_APU = false
   print("PROOF apu-hooks-unavailable: " .. tostring(hook_err))
+end
+
+-- ---------------- APU dump mode (diagnostic) ----------------
+if os.getenv("MC_APU_DUMP") == "1" then
+  local n = 0
+  while emu.framecount() < 240 do emu.frameadvance() end
+  write_apu()
+  print("PROOF dump trace lines=" .. tostring(#apu_lines - 1))
+  os.exit(0)
 end
 
 -- ---------------- OAM / sprite audit ----------------
@@ -88,6 +102,38 @@ function bit_and(a, b)
     a, b, p = math.floor(a / 2), math.floor(b / 2), p * 2
   end
   return r
+end
+
+-- ---------------- label map + game timeline ----------------
+local LBL = {}
+local function load_labels()
+  local path = os.getenv("MC_LABELS") or "build/labels.txt"
+  local f = io.open(path, "r")
+  if not f then return end
+  for line in f:lines() do
+    -- asm6f -l format:  "name = $C004"
+    local name, addr = line:match("^%s*([%w_]+)%s*=%s*%$([0-9A-Fa-f]+)")
+    if name and addr then LBL[name] = tonumber(addr, 16) end
+  end
+  f:close()
+end
+load_labels()
+
+local timeline = {"frame,weapon,ammo,x_hi,x_lo,anim,arm_y,mario_y,vy,recoil,shots,hits,bullets,muzzle"}
+local function record(f)
+  local w = rd(R.cur_weapon)
+  local ammo = rd(R.wpn_ammo_pump)
+  if w == 1 then ammo = rd(R.wpn_ammo_ak) elseif w == 2 then ammo = rd(R.wpn_ammo_smg) end
+  local bullets = 0
+  for i = 0, R.BL_MAX - 1 do
+    if rd(R.BL_ACTIVE + i) ~= 0 then bullets = bullets + 1 end
+  end
+  timeline[#timeline + 1] = string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+    f, w, ammo, rd(R.p_x_hi), rd(R.p_x_lo), rd(R.p_anim), rd(R.arm_y_off),
+    rd(R.p_y_hi), rd(R.p_vy_hi), rd(R.p_recoil), rd(R.shots_total),
+    rd(R.hits_total), bullets, rd(R.muzzle_timer),
+    (function() local v = rd(R.p_flags) local r = 0 while v > 0 do
+        if v % 2 == 1 then r = r + 1 end v = math.floor(v / 2) end return r end)())
 end
 
 -- ---------------- scripted input ----------------
@@ -152,6 +198,7 @@ while frames() < total do
     last_ammo[i] = ammo[i]
   end
 
+  record(f)
   if f % 3 == 0 then
     local name = string.format(ev("frames/frame_%04d.png"), f)
     local ok = pcall(function() gui.savescreenshotas(name) end)
@@ -170,11 +217,8 @@ local function write_lines(path, t)
   f:close()
 end
 write_lines(ev("oam_audit.csv"), audit)
-if LOG_APU and #apu_lines > 1 then
-  write_lines(ev("apu_trace.csv"), apu_lines)
-else
-  write_lines(ev("apu_trace.csv"), {"frame,reg,value"})
-end
+write_apu()
+write_lines(ev("timeline.csv"), timeline)
 
 local report = string.format([[
 {

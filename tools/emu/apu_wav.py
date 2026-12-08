@@ -160,7 +160,7 @@ def parse_trace(path):
 def render(events, f_start, f_end, path, detect=True):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     p1, p2, noise, tri = Pulse(), Pulse(), Noise(), Triangle()
-    length = {1: 0, 2: 0, 4: 0}   # approximate length counters (frames)
+    length = {1: 0, 2: 0, 3: 0, 4: 0}   # approximate length counters (frames)
     frames = list(range(f_start, f_end + 1))
     per_frame = [0.0] * len(frames)
     idx = 0
@@ -215,9 +215,11 @@ def render(events, f_start, f_end, path, detect=True):
     scale = 110.0 / top
     with wave.open(path, 'wb') as w:
         w.setnchannels(1)
-        w.setsampwidth(1)
+        w.setsampwidth(2)
         w.setframerate(SR)
-        w.writeframes(bytes(min(255, max(5, int(128 + x * scale))) for x in out))
+        import struct as _struct
+        w.writeframes(_struct.pack('<%dh' % len(out),
+                      *[int(max(-32000, min(32000, x * scale * 250))) for x in out]))
     return per_frame, detected
 
 
@@ -244,7 +246,7 @@ def main():
                 start = i
             prev = i
         segments.append((start, prev))
-    os.makedirs(os.path.dirname(a.report), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(a.report)), exist_ok=True)
     json.dump({'trace': a.trace, 'wav': a.wav, 'events': len(events),
                'sound_segments': segments, 'detected_onsets': detected[:200]},
               open(a.report, 'w'), indent=1)
