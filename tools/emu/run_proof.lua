@@ -18,6 +18,7 @@ assert(type(RAM) == "table" and RAM.BL_MAX and RAM.cur_weapon,
        "memmap.lua is incomplete - rebuild it with tools/emu/memmap_lua.py")
 local R = RAM
 local function rd(a) return memory.readbyte(a) end
+local held = {}          -- what we want the pad to be this frame
 local function frames() return emu.framecount() end
 
 local EVID = os.getenv("MC_EVIDENCE") or "evidence"
@@ -200,12 +201,20 @@ if not shot_ok then print("PROOF warning: gui.savescreenshotas unavailable, fram
 local settle_deadline = os.time() + 420   -- wall clock guard: never hang the job
 while frames() < total do
   local f = frames()
+  -- one place decides the pad state: scripted input + aim hold while firing
+  local pin = input_for(f)
+  local burning = (rd(R.muzzle_timer) ~= 0) or (rd(R.p_shoot_cd) ~= 0)
+  if burning then
+    pin.left, pin.right = false, false          -- stand still, stable aim
+    local off = rd(R.TG_Y) - rd(R.p_y_hi)
+    if off > 18 then pin.down = true elseif off < 18 then pin.up = true end
+  end
+  if os.getenv("MC_NOINPUT") ~= "1" then joypad.set(1, pin) end
   if os.time() > settle_deadline then
     print("PROOF aborted: wall clock guard hit at frame " .. tostring(f))
     write_apu()
     break
   end
-  joypad.set(1, input_for(f))
   emu.frameadvance()
   audit_frame()
 
@@ -226,18 +235,9 @@ while frames() < total do
 
   record(f)
   do
+    -- phase only; the pad state for this frame was decided before frameadvance
     local w = rd(R.cur_weapon)
-    local firing = (rd(R.muzzle_timer) ~= 0) or (rd(R.p_shoot_cd) ~= 0)
-    -- keep the whole session at a standstill while shooting so the aim is stable
-    if firing then
-      local p = input_for(f)
-      p.left, p.right = false, false
-      -- vertical aim: nudge the shot line onto the dummy row when it drifts
-      local off = rd(R.TG_Y) - rd(R.p_y_hi)
-      if off > 18 then p.down = true elseif off < 18 then p.up = true end
-      joypad.set(1, p)
-    end
-    if firing then set_phase("fire_" .. w) else set_phase("weapon_" .. w) end
+    if burning then set_phase("fire_" .. w) else set_phase("weapon_" .. w) end
   end
   if f % 3 == 0 then
     local name = string.format(ev("frames/frame_%04d.png"), f)
