@@ -1,0 +1,69 @@
+name: proof-media
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  proof:
+    name: emulator proof (frames, OAM audit, APU audio, video)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: bash tools/ci/install_toolchain.sh
+      - name: build assets + ROM
+        run: |
+          python3 tools/chr/chrbuild.py --repo-root .
+          python3 tools/level/levelbuild.py --repo-root . --name stage1
+          mkdir -p build && python3 tools/emu/memmap_lua.py src/memmap.inc > build/memmap.lua
+          /opt/asm6f/asm6f -f -l main.asm build/mario-contra.nes build/labels.txt
+          python3 tools/checks/check_rom.py --update
+      - name: run deterministic emulator session
+        timeout-minutes: 12
+        run: |
+          set +e
+          SDL_AUDIODRIVER=dummy timeout 600 xvfb-run -a fceux --sound 1 \
+            --loadlua "$GITHUB_WORKSPACE/tools/emu/run_proof.lua" \
+            build/mario-contra.nes > emu.log 2>&1
+          echo "fceux exit=$?"
+          grep PROOF emu.log | tail -20
+          ls -l evidence/frames | head -5
+          ls evidence/frames | wc -l
+      - name: synthesise APU audio from the real register trace
+        run: |
+          python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv \
+            --wav evidence/audio/apu_full.wav --segments evidence/audio/segments
+          ls -l evidence/audio | head
+      - name: build video (MP4 30fps from the PNG frames)
+        run: |
+          ffmpeg -y -hide_banner -loglevel error -framerate 15 \
+            -pattern_type glob -i 'evidence/frames/frame_*.png' \
+            -c:v libx264 -pix_fmt yuv420p -crf 20 evidence/video/gameplay.mp4 || \
+          (mkdir -p evidence/video && ffmpeg -y -hide_banner -loglevel error -framerate 15 \
+            -pattern_type glob -i 'evidence/frames/frame_*.png' \
+            -c:v libx264 -pix_fmt yuv420p -crf 20 evidence/video/gameplay.mp4)
+          ffmpeg -y -hide_banner -loglevel error -i evidence/video/gameplay.mp4 \
+            -vf "fps=12,scale=512:-1:flags=neighbor" evidence/video/gameplay.gif
+          ffmpeg -y -hide_banner -loglevel error -i evidence/video/gameplay.mp4 \
+            -i evidence/audio/apu_full.wav -shortest -c:v copy -c:a aac \
+            evidence/video/gameplay_with_apu.mp4
+          ls -l evidence/video
+      - name: audit report (OAM budget / sprite stability / weapon stats)
+        run: python3 tools/checks/audit_report.py
+      - name: upload proof bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-bundle
+          path: |
+            evidence/frames
+            evidence/video
+            evidence/audio
+            evidence/oam_audit.csv
+            evidence/apu_trace.csv
+            evidence/proof_report.json
+            evidence/audit_summary.md
+            emu.log

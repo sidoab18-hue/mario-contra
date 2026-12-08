@@ -1,0 +1,115 @@
+; ============================================================
+; mario-contra - hardware / memory map (single source of truth)
+; Consumed by src/*.asm and parsed by tools/emu/*.lua (constants
+; are NOT duplicated in the harness: it reads this file).
+; ============================================================
+
+; ---- registers ----
+PPUCTRL   = $2000
+PPUMASK   = $2001
+PPUSTATUS = $2002
+OAMADDR   = $2003
+OAMDATA   = $2004
+PPUSCROLL = $2005
+PPUADDR   = $2006
+PPUDATA   = $2007
+APU_STATUS= $4015
+JOY1      = $4016
+JOY2      = $4017
+
+; ---- buttons ----
+BTN_A      = %10000000
+BTN_B      = %01000000
+BTN_SELECT = %00100000
+BTN_START  = %00010000
+BTN_UP     = %00001000
+BTN_DOWN   = %00000100
+BTN_LEFT   = %00000010
+BTN_RIGHT  = %00000001
+
+FLAG_GROUND = %00000001
+FLAG_LEFT   = %00000010
+FLAG_JUMPH  = %00000100
+
+; ---- zero page ----
+frame_count   = $10
+nmi_ready     = $11
+ppu_ctrl_sh   = $12
+scroll_x      = $13
+pad_cur       = $14
+pad_new       = $15
+pad_prev      = $16
+tmp0          = $17
+tmp1          = $18
+tmp2          = $19
+tmp3          = $1A
+tmp4          = $ED
+tmp5          = $EE
+ppu_lo        = $1B
+ppu_hi        = $1C
+wrk_lo        = $1D
+wrk_hi        = $1E
+
+; ---- player (16-bit 8.8 fixed point world position) ----
+p_x_lo        = $20
+p_x_hi        = $21
+p_y_lo        = $22
+p_y_hi        = $23
+p_vx_lo       = $24
+p_vx_hi       = $25
+p_vy_lo       = $26
+p_vy_hi       = $27
+p_flags       = $28
+p_anim        = $29
+p_anim_frame  = $2A
+p_shoot_cd    = $2B
+p_recoil      = $2C
+p_kick        = $2D
+p_hit_flash   = $2E
+p_health      = $2F
+
+; ---- weapon system ----
+cur_weapon    = $30
+wpn_timer     = $31
+select_latch  = $32
+wpn_ammo_pump = $33
+wpn_ammo_ak   = $34
+wpn_ammo_smg  = $35
+muzzle_timer  = $36
+hits_total    = $38
+shots_total   = $39
+dry_clicks    = $3A
+arm_y_off     = $3B
+
+; ---- bullets: 12 slots, parallel arrays ----
+BL_MAX        = 12
+BL_X_LO       = $40           ; 12 bytes : fract part of 8.8 world x
+BL_X_HI       = $4C           ; 12 bytes : pixel part
+BL_Y          = $58           ; 12 bytes
+BL_VX         = $64           ; 12 bytes : speed px/frame (magnitude)
+BL_DIR        = $70           ; 12 bytes : 0 = right, 1 = left
+BL_TTL        = $7C           ; 12 bytes
+BL_KIND       = $88           ; 12 bytes : 0 pump, 1 ak, 2 smg
+BL_ACTIVE     = $94           ; 12 bytes
+BL_INDEX      = $A0           ; scratch
+
+; ---- targets (3 practice dummies, 16x16) ----
+TG_MAX        = 3
+TG_X          = $A1           ; 3 bytes
+TG_Y          = $A4           ; 3 bytes
+TG_HP         = $A7           ; 3 bytes
+TG_FLASH      = $AA           ; 3 bytes
+TG_ALIVE      = $AD           ; 3 bytes
+TG_INDEX      = $F4           ; scratch: dummy under test
+
+; ---- PPU write queue (written during vblank only) ----
+VBLANK_QUEUE  = $B0           ; 63 bytes: 21 entries * [hi, lo, tile]
+QUEUE_BYTES   = 63
+hud_qidx      = $F0           ; queue write cursor
+hud_col       = $F1           ; HUD column cursor
+hud_dirty     = $F2           ; 1 = weapon line needs a redraw
+VBLANK_QUEUE_END = $EF        ; $B0 + 63
+
+
+; ---- OAM shadow page (standard, DMA'd every frame) ----
+OAM_SHADOW    = $0200

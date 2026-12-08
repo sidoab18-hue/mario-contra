@@ -24,7 +24,7 @@ jobs:
         run: |
           cd /tmp
           set +e
-          SDL_AUDIODRIVER=dummy timeout 90 xvfb-run -a fceux --sound 1 --loadlua "$GITHUB_WORKSPACE/tests/probe/probe.lua" /tmp/probe.nes > /tmp/lua_out.txt 2>&1
+          timeout 180 xvfb-run -a fceux --sound 0 --loadlua "$GITHUB_WORKSPACE/tests/probe/probe.lua" /tmp/probe.nes > /tmp/lua_out.txt 2>&1
           echo "fceux_exit=$?"
-          grep PROBE /tmp/lua_out.txt | head -40
-          echo "--- files ---"; ls -la /tmp/probe_out.txt 2>/dev/null
+          tail -40 /tmp/lua_out.txt
+          echo "--- files in /tmp ---"; ls -la /tmp/*.png /tmp/probe_out.txt 2>/dev/null

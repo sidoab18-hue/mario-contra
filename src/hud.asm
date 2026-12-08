@@ -1,0 +1,173 @@
+; ============================================================
+; mario-contra - HUD: weapon icon, weapon name, ammo counter
+;   The HUD lives in tile rows 0..3 (upper sky band) so it never
+;   overlaps sprites or the play field. Writes go through a small
+;   vblank queue (max 20 entries per frame) -> zero tearing.
+; ============================================================
+HUD_ROW1_LO = $20            ; nametable row 1 low byte
+
+; ------------------------------------------------------------
+hud_draw_full:
+        lda #0
+        sta hud_qidx
+        sta hud_col
+        lda #1
+        sta hud_dirty
+        jsr hud_separator
+        rts
+
+; ------------------------------------------------------------
+; hud_separator : tile row 4 = solid ground tiles (visual divider)
+; ------------------------------------------------------------
+hud_separator:
+        lda #$20
+        sta ppu_hi
+        lda #$80
+        sta ppu_lo
+        jsr ppu_addr_set
+        ldx #32
+        lda #TILE_GROUND_TOP
+@l:     sta PPUDATA
+        dex
+        bne @l
+        rts
+
+; ------------------------------------------------------------
+; hud_tick : continue / start a weapon-line refresh when dirty
+; ------------------------------------------------------------
+hud_tick:
+        lda hud_dirty
+        bne @go
+        rts
+@go:    jsr hud_weapon_line
+        rts
+
+; ------------------------------------------------------------
+; hud_weapon_line : fills the vblank queue for columns hud_col..26
+;   of tile row 1, then flags the next frame if not finished.
+;   column layout:  1,2 = weapon icon | 24,25,26 = ammo digits
+; ------------------------------------------------------------
+hud_weapon_line:
+        lda #0
+        sta hud_qidx
+@emit:
+        lda hud_col
+        cmp #27
+        bcs @finished
+        ; ---- choose the tile for this column ----
+        cmp #1
+        bne @c2
+        jsr hud_icon_tile0
+        jmp @push
+@c2:    cmp #2
+        bne @c24
+        jsr hud_icon_tile1
+        jmp @push
+@c24:   cmp #24
+        bne @c25
+        jsr hud_digit_hundreds
+        jmp @push
+@c25:   cmp #25
+        bne @c26
+        jsr hud_digit_tens
+        jmp @push
+@c26:   cmp #26
+        bne @blank
+        jsr hud_digit_ones
+        jmp @push
+@blank: lda #TILE_SKY
+@push:  jsr hud_queue_tile
+        ; ---- queue full? finish next frame ----
+        lda hud_qidx
+        cmp #QUEUE_BYTES-2
+        bcc @emit
+        lda #1
+        sta hud_dirty
+        rts
+@finished:
+        lda #0
+        sta hud_dirty
+        rts
+
+; ---- tile pickers ----
+hud_icon_tile0:
+        lda cur_weapon
+        asl
+        tay
+        lda weapon_icon,y
+        rts
+hud_icon_tile1:
+        lda cur_weapon
+        asl
+        tay
+        lda weapon_icon+1,y
+        rts
+hud_digit_hundreds:
+        jsr hud_ammo_digits
+        lda tmp1
+        clc
+        adc #TILE_D0
+        rts
+hud_digit_tens:
+        jsr hud_ammo_digits
+        lda tmp2
+        clc
+        adc #TILE_D0
+        rts
+hud_digit_ones:
+        jsr hud_ammo_digits
+        lda tmp3
+        clc
+        adc #TILE_D0
+        rts
+
+hud_ammo_digits:
+        jsr ammo_ptr
+        lda $00,x
+        jmp digits3
+
+; ------------------------------------------------------------
+; hud_queue_tile : A = tile -> queue entry [hi, lo, tile]
+;   entry address = $2000 + 32 (row 1) + hud_col
+; ------------------------------------------------------------
+hud_queue_tile:
+        sta tmp4
+        ldx hud_qidx
+        lda #$20
+        sta VBLANK_QUEUE+0,x
+        lda #HUD_ROW1_LO
+        clc
+        adc hud_col
+        sta VBLANK_QUEUE+1,x
+        lda tmp4
+        sta VBLANK_QUEUE+2,x
+        inx
+        inx
+        inx
+        stx hud_qidx
+        inc hud_col
+        rts
+
+; ------------------------------------------------------------
+; digits3 : A = 0..255 -> tmp1 hundreds, tmp2 tens, tmp3 ones
+; ------------------------------------------------------------
+digits3:
+        sta tmp0
+        ldx #0
+@h:     cmp #100
+        bcc @t
+        sec
+        sbc #100
+        inx
+        jmp @h
+@t:     stx tmp1
+        ldx #0
+@e:     cmp #10
+        bcc @d
+        sec
+        sbc #10
+        inx
+        jmp @e
+@d:     sta tmp3
+        stx tmp2
+        rts

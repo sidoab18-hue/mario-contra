@@ -1,0 +1,36 @@
+; stage1.map - 32x30 NES nametable map (one char per 8x8 tile)
+;   ' ' sky (must be first line of every row)   '=' ground top   '#' ground fill
+;   'b' brick   'f' block face
+;   'c' cloud pair  -> TILE_CLOUD_L + TILE_CLOUD_R
+;   'h' hill pair   -> TILE_HILL_L + TILE_HILL_R
+; Consumed by tools/level/levelbuild.py  (collision: '=','#','b','f' are solid)
+                                
+                                
+                                
+    cc                cc        
+              bbbbbbbb          
+                                
+                                
+            cc                  
+          bbbbb                 
+                                
+                          cc    
+                                
+                bbbbbbbb        
+                                
+                                
+                                
+      f    f        f    f      
+                                
+                                
+                                
+   hh                           
+   hh                           
+   hhhh                         
+  hhhhhh                        
+                                
+================================
+################################
+################################
+################################
+################################

@@ -1,0 +1,54 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: bash tools/ci/install_toolchain.sh
+      - name: build + verify
+        run: |
+          python3 tools/chr/chrbuild.py --repo-root .
+          python3 tools/level/levelbuild.py --repo-root . --name stage1
+          mkdir -p build && python3 tools/emu/memmap_lua.py src/memmap.inc > build/memmap.lua
+          /opt/asm6f/asm6f -f -l main.asm build/mario-contra.nes build/labels.txt
+          python3 tools/checks/validate_chr.py --repo-root .
+          python3 tools/checks/validate_data.py --repo-root .
+          python3 tools/checks/check_rom.py --update
+      - name: emulator proof
+        run: |
+          set +e
+          SDL_AUDIODRIVER=dummy timeout 600 xvfb-run -a fceux --sound 1 \
+            --loadlua "$GITHUB_WORKSPACE/tools/emu/run_proof.lua" build/mario-contra.nes > emu.log 2>&1
+          python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv --wav evidence/audio/apu_full.wav --segments evidence/audio/segments
+          mkdir -p evidence/video
+          ffmpeg -y -hide_banner -loglevel error -framerate 15 -pattern_type glob \
+            -i 'evidence/frames/frame_*.png' -c:v libx264 -pix_fmt yuv420p -crf 20 evidence/video/gameplay.mp4
+          ffmpeg -y -hide_banner -loglevel error -i evidence/video/gameplay.mp4 \
+            -vf "fps=12,scale=512:-1:flags=neighbor" evidence/video/gameplay.gif
+          python3 tools/checks/audit_report.py
+      - name: package (unpacked sources + build outputs, per-platform manifests)
+        run: |
+          chmod +x packaging/package.sh
+          bash packaging/package.sh
+          ls -l dist
+      - name: publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*
+            build/mario-contra.nes
+            build/address_manifest.json
+            evidence/audit_summary.md
+            evidence/video/gameplay.mp4
+            evidence/video/gameplay.gif
+            evidence/audio/apu_full.wav
+            evidence/chr_atlas.png
+          body_path: CHANGELOG.md
