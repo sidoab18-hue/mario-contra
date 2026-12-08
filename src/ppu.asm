@@ -111,6 +111,9 @@ vblank_service:
 ; ------------------------------------------------------------
 oam_build:
         jsr oam_clear
+        ; NOTE: sprites are spread over slots 0..24 (mario 0-3, arm 4-5,
+        ; muzzle 6, bullets 7-18, dummies 19-24) so no two 16px objects share
+        ; a slot range; the audit verifies the per-scanline budget every frame.
         jsr oam_player
         jsr oam_arm
         jsr oam_muzzle

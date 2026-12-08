@@ -108,6 +108,7 @@ settle()
 local audit = {"frame,sprites,max_per_scanline,worst_scanline,stuck,"
   .. "body_tl,body_br,body_x,body_y,weapon,ammo,shots,active_bullets,mario_ground"}
 local max_line_all = 0
+local last_over = nil
 
 local function audit_frame()
   local counts, active, stuck = {}, 0, 0
@@ -126,6 +127,12 @@ local function audit_frame()
     if c > worst then worst, worst_row = c, row end
   end
   if worst > max_line_all then max_line_all = worst end
+  if worst > 8 and (not last_over or frames() - last_over > 60) then
+    last_over = frames()
+    local list = {}
+    for row, c in pairs(counts) do if c > 8 then list[#list + 1] = row .. ":" .. c end end
+    print("PROOF over-budget rows at frame " .. frames() .. " -> " .. table.concat(list, " "))
+  end
   local bullets = 0
   for i = 0, R.BL_MAX - 1 do
     if rd(R.BL_ACTIVE + i) ~= 0 then bullets = bullets + 1 end
