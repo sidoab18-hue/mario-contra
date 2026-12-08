@@ -103,6 +103,7 @@ jobs:
           name: proof-bundle
           path: |
             evidence/frames
+            evidence/shots
             evidence/video
             evidence/audio
             evidence/oam_audit.csv
