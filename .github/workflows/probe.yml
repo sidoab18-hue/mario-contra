@@ -3,17 +3,29 @@ on: [workflow_dispatch]
 jobs:
   probe:
     runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: tools
+      - name: tools-fceux
+        timeout-minutes: 5
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq fceux xvfb ffmpeg >/dev/null
-          git clone -q --depth 1 https://github.com/freem/asm6f /tmp/asm6f && gcc -O2 -w -o /tmp/asm6f/asm6f /tmp/asm6f/asm6f.c
+          export DEBIAN_FRONTEND=noninteractive
+          sudo -E apt-get update -qq -o Acquire::Retries=3
+          sudo -E apt-get install -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold fceux xvfb ffmpeg
+          echo "installed: $(fceux --help 2>&1 | head -1)"
+      - name: tools-asm6f
+        timeout-minutes: 3
+        run: |
+          timeout 120 git clone -q --depth 1 https://github.com/freem/asm6f /tmp/asm6f
+          gcc -O2 -w -o /tmp/asm6f/asm6f /tmp/asm6f/asm6f.c && echo asm6f-ok
       - name: assemble
-        run: |
-          cd tests/probe && /tmp/asm6f/asm6f probe.asm probe.nes && ls -l probe.nes
+        run: cd tests/probe && /tmp/asm6f/asm6f probe.asm probe.nes && ls -l probe.nes
       - name: run headless lua
+        timeout-minutes: 4
         run: |
           cd tests/probe
-          timeout 120 xvfb-run -a fceux --sound 0 --loadlua probe.lua probe.nes 2>&1 | tail -40 || echo "EXIT=$?"
+          set +e
+          timeout 180 xvfb-run -a fceux --sound 0 --loadlua probe.lua probe.nes > lua_out.txt 2>&1
+          echo "fceux_exit=$?"
+          cat lua_out.txt | tail -30
           echo "--- files ---"; ls -la
