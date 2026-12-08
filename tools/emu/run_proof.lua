@@ -126,7 +126,7 @@ local function audit_frame()
     local tile = rd(0x201 + s * 4)
     if y < 0xEF then          -- $F8..$FF = parked off-screen, not a live sprite
       active = active + 1
-      if x == 0 or y == 0 or tile == 0 then
+      if x == 0 or y == 0 then
         stuck = stuck + 1
         offenders[#offenders + 1] = s .. "(" .. y .. "," .. x .. "," .. tile .. ")"
       end

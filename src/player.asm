@@ -213,11 +213,14 @@ player_physics:
         jsr solid_at_point
         ora tmp3
         beq @airborne
-        ; ---- land: snap to the top of the tile row ----
-        lda p_y_hi
-        and #%11111000
-        clc
-        adc #8
+        ; ---- land: snap the FEET line to the top of the solid tile row ----
+        ; p_y is the top of the 16 px body, so the body must sit 16 px above
+        ; the floor line. (Anding p_y itself pushed Mario one tile down every
+        ; frame, which is why he used to sink through the floor.)
+        lda tmp0                     ; feet line (p_y + 16, as probed above)
+        and #%11111000               ; top of the tile row under the feet
+        sec
+        sbc #16
         sta p_y_hi
         lda #0
         sta p_y_lo
