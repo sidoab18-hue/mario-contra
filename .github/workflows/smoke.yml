@@ -2,28 +2,20 @@ name: smoke-env-probe
 on: [workflow_dispatch]
 jobs:
   probe:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - name: OS + toolchain
+      - name: OS
+        run: . /etc/os-release; echo "os=$PRETTY_NAME"
+      - name: asm6f
         run: |
-          . /etc/os-release; echo "os=$PRETTY_NAME"
+          git clone -q --depth 1 https://github.com/freem/asm6f /tmp/asm6f && cd /tmp/asm6f
+          gcc -O2 -w -o asm6f asm6f.c && ./asm6f | head -4 && echo ASM6F_BUILD_OK
+      - name: fceux
+        run: |
           sudo apt-get update -qq
-      - name: asm6f build from source
+          sudo apt-get install -y -qq fceux >/dev/null && (fceux --help 2>&1 | head -25) ; echo "fceux=$(fceux --help 2>&1 | grep -ci lua || true) lua-lines"
+      - name: ffmpeg_numpy
         run: |
-          git clone -q --depth 1 https://github.com/weolopez/asm6f /tmp/asm6f
-          cd /tmp/asm6f && ls && (g++ -O2 -o asm6f asm6f.c || make -f Makefile 2>/dev/null || true)
-          /tmp/asm6f/asm6f 2>&1 | head -5 || true
-          echo "ASM6F_OK=$?"
-      - name: fceux apt
-        run: |
-          sudo apt-get install -y -qq fceux && (fceux --help | head -20) || echo "FCEUX_APT_FAIL"
-      - name: ffmpeg numpy
-        run: |
-          sudo apt-get install -y -qq ffmpeg
-          ffmpeg -version | head -1
-          python3 -m pip -q install numpy
-          python3 -c "import numpy;print('numpy',numpy.__version__)"
-      - name: lua support?
-        run: |
-          fceux --help 2>&1 | grep -i lua || echo "no-lua-flag"
-          ls /usr/share/fceux 2>/dev/null | head || true
+          sudo apt-get install -y -qq ffmpeg >/dev/null; ffmpeg -version | head -1
+          python3 -m pip -q install numpy && python3 -c "import numpy;print('numpy',numpy.__version__)"
+          which xvfb-run Xvfb convert || sudo apt-get install -y -qq xvfb imagemagick >/dev/null
