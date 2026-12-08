@@ -179,6 +179,10 @@ player_physics:
         lda p_vy_hi
         adc #>GRAVITY
         sta p_vy_hi
+        ; $FE (-2) is "faster than MAX_FALL" only as an UNSIGNED compare, so a
+        ; jump used to be clamped to +4 on the very frame it started and Mario
+        ; never left the floor. Rising (negative) velocity must skip the clamp.
+        bmi @g
         cmp #MAX_FALL
         bcc @g
         lda #MAX_FALL
