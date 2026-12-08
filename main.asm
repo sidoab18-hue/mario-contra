@@ -10,7 +10,7 @@
 ; NROM-256 mirrors a 16 KiB window at $8000 and $C000; the engine lives in the
 ; upper half, so the lower half is declared and padded explicitly.
         .org $8000
-        .fill 16384, 0
+        .dsb 16384, $00
 
 ; ---- PRG bank 1 : the whole engine ($C000-$FFFF) ----
         .org $C000
