@@ -12,12 +12,15 @@
 --   evidence/frames/frame_XXXX.png
 --   evidence/apu_trace.csv, evidence/oam_audit.csv, evidence/proof_report.json
 -- ============================================================
-dofile("build/memmap.lua")
+local MAP = os.getenv("MC_MEMMAP") or "build/memmap.lua"
+dofile(MAP)
 local R = RAM
 local function rd(a) return memory.readbyte(a) end
 local function frames() return emu.framecount() end
 
-os.execute("mkdir -p evidence/frames")
+local EVID = os.getenv("MC_EVIDENCE") or "evidence"
+os.execute("mkdir -p " .. EVID .. "/frames")
+local function ev(name) return EVID .. "/" .. name end
 
 -- ---------------- APU write hooks (ground truth) ----------------
 local apu_lines = {"frame,reg,value"}
@@ -123,7 +126,7 @@ local last_ammo = {rd(R.wpn_ammo_pump), rd(R.wpn_ammo_ak), rd(R.wpn_ammo_smg)}
 local prev_w = rd(R.cur_weapon)
 local switches, events = 0, {}
 local frames_written = 0
-local shot_ok = pcall(function() gui.savescreenshotas("evidence/frames/frame_0000.png") end)
+local shot_ok = pcall(function() gui.savescreenshotas(ev("frames/frame_0000.png")) end)
 if not shot_ok then print("PROOF warning: gui.savescreenshotas unavailable, frames may be skipped") end
 
 while frames() < total do
@@ -148,7 +151,7 @@ while frames() < total do
   end
 
   if f % 3 == 0 then
-    local name = string.format("evidence/frames/frame_%04d.png", f)
+    local name = string.format(ev("frames/frame_%04d.png"), f)
     local ok = pcall(function() gui.savescreenshotas(name) end)
     if ok then frames_written = frames_written + 1 end
   end
@@ -164,11 +167,11 @@ local function write_lines(path, t)
   f:write(table.concat(t, "\n") .. "\n")
   f:close()
 end
-write_lines("evidence/oam_audit.csv", audit)
+write_lines(ev("oam_audit.csv"), audit)
 if LOG_APU and #apu_lines > 1 then
-  write_lines("evidence/apu_trace.csv", apu_lines)
+  write_lines(ev("apu_trace.csv"), apu_lines)
 else
-  write_lines("evidence/apu_trace.csv", {"frame,reg,value"})
+  write_lines(ev("apu_trace.csv"), {"frame,reg,value"})
 end
 
 local report = string.format([[
@@ -193,7 +196,7 @@ local report = string.format([[
    rd(R.TG_HP), rd(R.TG_HP + 1), rd(R.TG_HP + 2), rd(R.cur_weapon),
    rd(R.wpn_ammo_pump), rd(R.wpn_ammo_ak), rd(R.wpn_ammo_smg),
    table.concat(events, ","))
-local rf = io.open("evidence/proof_report.json", "wb")
+local rf = io.open(ev("proof_report.json"), "wb")
 rf:write(report)
 rf:close()
 print("PROOF report: " .. report)

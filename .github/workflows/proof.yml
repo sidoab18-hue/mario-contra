@@ -30,6 +30,9 @@ jobs:
         run: |
           mkdir -p evidence/frames evidence/audio evidence/video
           set +e
+          # FCEUX runs the Lua in the emulator's own working directory, so every
+          # path handed to it (memmap table, evidence output) is absolute.
+          MC_MEMMAP="$PWD/build/memmap.lua" MC_EVIDENCE="$PWD/evidence" \
           timeout 300 xvfb-run -a fceux --loadlua "$PWD/tools/emu/run_proof.lua" \
             "$PWD/build/mario-contra.nes" > emu.log 2>&1
           rc=$?
