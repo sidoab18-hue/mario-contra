@@ -302,7 +302,7 @@ oam_arm:
         sta tmp2
         lda p_x_hi
         sec
-        sbc #16
+        sbc #8                       ; one tile left of the body: never x=0
         sta tmp3
         ldx #4
         jsr oam_write_pair
