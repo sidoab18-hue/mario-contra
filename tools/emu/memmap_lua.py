@@ -28,8 +28,15 @@ for line in open(src, encoding='utf-8'):
             v = int(val[1:].replace(' ', ''), 2)
         except ValueError:
             continue
+    elif re.fullmatch(r'\d+', val):
+        v = int(val)
     else:
-        if val in consts:
+        # a plain count such as BL_MAX = 12 must survive: the harness uses it
+        m2 = re.match(r'^%s\s*=\s*(\d+)\b' % re.escape(name),
+                      line.replace(' ', ' '))
+        if m2:
+            v = int(m2.group(1))
+        elif val in consts:
             v = consts[val]
         else:
             continue

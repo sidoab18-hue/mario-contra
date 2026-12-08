@@ -14,6 +14,8 @@
 -- ============================================================
 local MAP = os.getenv("MC_MEMMAP") or "build/memmap.lua"
 dofile(MAP)
+assert(type(RAM) == "table" and RAM.BL_MAX and RAM.cur_weapon,
+       "memmap.lua is incomplete - rebuild it with tools/emu/memmap_lua.py")
 local R = RAM
 local function rd(a) return memory.readbyte(a) end
 local function frames() return emu.framecount() end
