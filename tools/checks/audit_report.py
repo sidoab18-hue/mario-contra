@@ -24,8 +24,8 @@ def main():
     apu = sum(1 for _ in open(os.path.join(EV, 'apu_trace.csv'))) - 1
 
     max_line = max(int(r['max_per_scanline']) for r in rows)
-    stuck = sum(int(r['stuck_sprites']) for r in rows)
-    body_tiles = sorted({(int(r['body_tile_tl']), int(r['body_tile_br'])) for r in rows})
+    stuck = sum(int(r['stuck']) for r in rows)
+    body_tiles = sorted({(int(r['body_tl']), int(r['body_br'])) for r in rows})
     weapons_seen = sorted({int(r['weapon']) for r in rows})
     shots = rep['shots']
 

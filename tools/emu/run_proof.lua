@@ -121,7 +121,9 @@ local function load_labels()
 end
 load_labels()
 
-local timeline = {"frame,weapon,ammo,x_hi,x_lo,anim,arm_y,mario_y,vy,recoil,shots,hits,bullets,muzzle"}
+local timeline = {"frame,weapon,ammo,x_hi,x_lo,anim,arm_y,mario_x,mario_y,vy,recoil,shots,hits,bullets,muzzle,"
+  .. "tg0_x,tg0_y,tg0_hp,tg1_x,tg1_y,tg1_hp,tg2_x,tg2_y,tg2_hp,"
+  .. "b0_x,b0_y,b0_active,b0_ttl"}
 local function record(f)
   local w = rd(R.cur_weapon)
   local ammo = rd(R.wpn_ammo_pump)
@@ -130,10 +132,14 @@ local function record(f)
   for i = 0, R.BL_MAX - 1 do
     if rd(R.BL_ACTIVE + i) ~= 0 then bullets = bullets + 1 end
   end
-  timeline[#timeline + 1] = string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
-    f, w, ammo, rd(R.p_x_hi), rd(R.p_x_lo), rd(R.p_anim), rd(R.arm_y_off),
+  timeline[#timeline + 1] = string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+    f, w, ammo, rd(R.p_x_hi), rd(R.p_x_lo), rd(R.p_anim), rd(R.arm_y_off), rd(R.p_x_hi),
     rd(R.p_y_hi), rd(R.p_vy_hi), rd(R.p_recoil), rd(R.shots_total),
     rd(R.hits_total), bullets, rd(R.muzzle_timer),
+    rd(R.TG_X), rd(R.TG_Y), rd(R.TG_HP),
+    rd(R.TG_X + 1), rd(R.TG_Y + 1), rd(R.TG_HP + 1),
+    rd(R.TG_X + 2), rd(R.TG_Y + 2), rd(R.TG_HP + 2),
+    rd(R.BL_X_HI), rd(R.BL_Y), rd(R.BL_ACTIVE), rd(R.BL_TTL),
     (function() local v = rd(R.p_flags) local r = 0 while v > 0 do
         if v % 2 == 1 then r = r + 1 end v = math.floor(v / 2) end return r end)())
 end
@@ -153,6 +159,11 @@ local function pad(t)
 end
 local script = {}
 local function add(f0, f1, t) script[#script + 1] = {f0 = f0, f1 = f1, p = pad(t)} end
+
+-- horizontal aim offset applied while firing so the bullets cross the dummy row
+function aim_offset()
+  return rd(R.TG_Y) - rd(R.p_y_hi)   -- ~18 px above Mario's feet
+end
 
 --  frame ranges   A     B     SEL   LEFT  RIGHT
 add(10, 62, {false, false, false, false, true})    -- run right
@@ -217,6 +228,15 @@ while frames() < total do
   do
     local w = rd(R.cur_weapon)
     local firing = (rd(R.muzzle_timer) ~= 0) or (rd(R.p_shoot_cd) ~= 0)
+    -- keep the whole session at a standstill while shooting so the aim is stable
+    if firing then
+      local p = input_for(f)
+      p.left, p.right = false, false
+      -- vertical aim: nudge the shot line onto the dummy row when it drifts
+      local off = rd(R.TG_Y) - rd(R.p_y_hi)
+      if off > 18 then p.down = true elseif off < 18 then p.up = true end
+      joypad.set(1, p)
+    end
     if firing then set_phase("fire_" .. w) else set_phase("weapon_" .. w) end
   end
   if f % 3 == 0 then
@@ -245,16 +265,16 @@ write_lines(ev("timeline.csv"), timeline)
 local report = string.format([[
 {
  "frames": %d,
- "frame_counter": %d,
+ "final_frame_count": %d,
  "frames_png": %d,
  "weapon_switches": %d,
  "shots": {"pump": %d, "ak": %d, "smg": %d},
- "shots_counter": %d,
+ "total_shots_counter": %d,
  "hits": %d,
  "dry_clicks": %d,
  "oam_max_sprites_per_scanline": %d,
  "apu_writes_logged": %d,
- "dummy_hp": [%d, %d, %d],
+ "dummy_hp_remaining": [%d, %d, %d],
  "final_weapon": %d,
  "final_ammo": [%d, %d, %d],
  "events": [%s],
