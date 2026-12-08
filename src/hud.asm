@@ -45,14 +45,18 @@ hud_tick:
 ; ------------------------------------------------------------
 ; hud_weapon_line : fills the vblank queue for columns hud_col..26
 ;   of tile row 1, then flags the next frame if not finished.
-;   column layout:  1,2 = weapon icon | 24,25,26 = ammo digits
+;   column layout (row 1):
+;     1         = weapon icon (2 tiles: 1,2)
+;     4..7      = weapon name   (4 tiles, see hud_name_tile)
+;     24,25,26  = ammo (3 digits)
+;   Everything is a background tile: the HUD can never overlap a sprite.
 ; ------------------------------------------------------------
 hud_weapon_line:
         lda #0
         sta hud_qidx
 @emit:
         lda hud_col
-        cmp #27
+        cmp #26
         bcs @finished
         ; ---- choose the tile for this column ----
         cmp #1
@@ -63,19 +67,21 @@ hud_weapon_line:
         bne @c24
         jsr hud_icon_tile1
         jmp @push
-@c24:   cmp #24
+@c24:   cmp #22
         bne @c25
         jsr hud_digit_hundreds
         jmp @push
-@c25:   cmp #25
+@c25:   cmp #23
         bne @c26
         jsr hud_digit_tens
         jmp @push
-@c26:   cmp #26
+@c26:   cmp #24
         bne @blank
         jsr hud_digit_ones
         jmp @push
-@blank: lda #TILE_SKY
+@blank: jsr hud_name_tile
+        bne @push
+        lda #TILE_SKY
 @push:  jsr hud_queue_tile
         ; ---- queue full? finish next frame ----
         lda hud_qidx
@@ -88,6 +94,35 @@ hud_weapon_line:
         lda #0
         sta hud_dirty
         rts
+
+; ------------------------------------------------------------
+; hud_name_tile : columns 4..7 spell the weapon (SHOT / AK47 / SMG)
+;   returns A = tile, or A = 0 when the column is not part of the name
+; ------------------------------------------------------------
+hud_name_tile:
+        lda hud_col
+        sec
+        sbc #4
+        bmi @none                    ; columns 0..3
+        cmp #4
+        bcs @none                    ; columns 8+
+        tax
+        lda cur_weapon
+        beq @shot
+        cmp #1
+        beq @ak
+        lda hud_smg,x
+        rts
+@shot:  lda hud_shot,x
+        rts
+@ak:    lda hud_ak,x
+        rts
+@none:  lda #0
+        rts
+
+hud_shot: .db TILE_F_S, TILE_F_H, TILE_F_O, TILE_F_T
+hud_ak:   .db TILE_F_A, TILE_F_K, TILE_D4, TILE_D7
+hud_smg:  .db TILE_F_S, TILE_F_M, TILE_F_G, TILE_SKY
 
 ; ---- tile pickers ----
 hud_icon_tile0:
@@ -106,19 +141,19 @@ hud_digit_hundreds:
         jsr hud_ammo_digits
         lda tmp1
         clc
-        adc #TILE_D0
+        adc #TILE_BG_0
         rts
 hud_digit_tens:
         jsr hud_ammo_digits
         lda tmp2
         clc
-        adc #TILE_D0
+        adc #TILE_BG_0
         rts
 hud_digit_ones:
         jsr hud_ammo_digits
         lda tmp3
         clc
-        adc #TILE_D0
+        adc #TILE_BG_0
         rts
 
 hud_ammo_digits:

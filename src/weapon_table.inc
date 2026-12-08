@@ -20,6 +20,6 @@ ammo_max:
 
 ; HUD icon tiles (each icon = 2 consecutive 8x8 patterns)
 weapon_icon:
-        .db TILE_HUD_ICON_PUMP, TILE_HUD_ICON_PUMP+1
-        .db TILE_HUD_ICON_AK,   TILE_HUD_ICON_AK+1
-        .db TILE_HUD_ICON_SMG,  TILE_HUD_ICON_SMG+1
+        .db TILE_ICON_PUMP_L, TILE_ICON_PUMP_R
+        .db TILE_ICON_AK_L,   TILE_ICON_AK_R
+        .db TILE_ICON_SMG_L,  TILE_ICON_SMG_R

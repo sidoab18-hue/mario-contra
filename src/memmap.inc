@@ -109,12 +109,12 @@ TG_ALIVE      = $AD           ; 3 bytes
 TG_INDEX      = $F4           ; scratch: dummy under test
 
 ; ---- PPU write queue (written during vblank only) ----
-VBLANK_QUEUE  = $B0           ; 63 bytes: 21 entries * [hi, lo, tile]
-QUEUE_BYTES   = 63
+VBLANK_QUEUE  = $B0           ; 96 bytes: 32 entries * [hi, lo, tile]
+QUEUE_BYTES   = 96
 hud_qidx      = $F0           ; queue write cursor
 hud_col       = $F1           ; HUD column cursor
 hud_dirty     = $F2           ; 1 = weapon line needs a redraw
-VBLANK_QUEUE_END = $EF        ; $B0 + 63
+VBLANK_QUEUE_END = $110       ; $B0 + 96 (ends before the OAM page at $200)
 
 
 ; ---- OAM shadow page (standard, DMA'd every frame) ----
