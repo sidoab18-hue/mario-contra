@@ -1,0 +1,19 @@
+name: emu-probe
+on: [workflow_dispatch]
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fceux xvfb ffmpeg >/dev/null
+          git clone -q --depth 1 https://github.com/freem/asm6f /tmp/asm6f && gcc -O2 -w -o /tmp/asm6f/asm6f /tmp/asm6f/asm6f.c
+      - name: assemble
+        run: |
+          cd tests/probe && /tmp/asm6f/asm6f probe.asm probe.nes && ls -l probe.nes
+      - name: run headless lua
+        run: |
+          cd tests/probe
+          timeout 120 xvfb-run -a fceux --sound 0 --loadlua probe.lua probe.nes 2>&1 | tail -40 || echo "EXIT=$?"
+          echo "--- files ---"; ls -la
