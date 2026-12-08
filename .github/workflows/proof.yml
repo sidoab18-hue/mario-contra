@@ -33,7 +33,7 @@ jobs:
           # FCEUX runs the Lua in the emulator's own working directory, so every
           # path handed to it (memmap table, evidence output) is absolute.
           MC_MEMMAP="$PWD/build/memmap.lua" MC_EVIDENCE="$PWD/evidence" \
-          MC_LABELS="$PWD/build/labels.txt" \
+          MC_LABELS="$PWD/build/labels.txt" MC_LEVEL="$PWD/build/level.json" \
           timeout 300 xvfb-run -a fceux \
             --loadlua "$PWD/tools/emu/run_proof.lua" \
             "$PWD/build/mario-contra.nes" > emu.log 2>&1
@@ -92,6 +92,8 @@ jobs:
           ffprobe -v error -show_entries stream=width,height,nb_frames,r_frame_rate \
             -of default=nw=1 evidence/video/gameplay.mp4
           ls -l evidence/video
+      - name: name the proof screenshots (weapon states, HUD, motion)
+        run: python3 tools/checks/name_frames.py
       - name: audit report (OAM budget / sprite stability / weapon stats)
         run: python3 tools/checks/audit_report.py
       - name: upload proof bundle

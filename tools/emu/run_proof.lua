@@ -234,6 +234,7 @@ end
 
 --  frame ranges   A     B     SEL   LEFT  RIGHT
 add(10, 62, {false, false, false, false, true})    -- run right
+add(26, 31, {true,  false, false, false, true})    -- short hop while running
 add(63, 70, {true,  false, false, false, true})    -- jump while running
 add(71, 130, {false, false, false, false, true})   -- keep running
 add(131, 160, {false, false, false, false, false}) -- stand
@@ -244,7 +245,7 @@ add(331, 334, {false, false, true,  false, false}) -- SELECT -> DUAL SMG
 add(335, 420, {false, true, false, false, false})  -- SMG fire
 add(421, 424, {false, false, true,  false, false}) -- SELECT -> PUMP
 add(425, 470, {false, false, true, false, true})   -- SELECT spam + run (latch test)
-add(471, 500, {true,  false, false, true,  false}) -- jump left
+add(471, 497, {true,  false, false, true,  false}) -- jump left
 add(501, 540, {false, true, false, true,  false})  -- fire while walking left
 
 local function input_for(f)

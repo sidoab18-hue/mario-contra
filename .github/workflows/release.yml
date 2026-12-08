@@ -22,18 +22,31 @@ jobs:
           python3 tools/checks/validate_chr.py --repo-root .
           python3 tools/checks/validate_data.py --repo-root .
           python3 tools/checks/check_rom.py --update
-      - name: emulator proof
+      - name: emulator proof (frames, APU trace, OAM audit)
         run: |
-          set +e
-          SDL_AUDIODRIVER=dummy timeout 600 xvfb-run -a fceux --sound 1 \
-            --loadlua "$GITHUB_WORKSPACE/tools/emu/run_proof.lua" build/mario-contra.nes > emu.log 2>&1
-          python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv --wav evidence/audio/apu_full.wav --segments evidence/audio/segments
-          mkdir -p evidence/video
-          ffmpeg -y -hide_banner -loglevel error -framerate 15 -pattern_type glob \
-            -i 'evidence/frames/frame_*.png' -c:v libx264 -pix_fmt yuv420p -crf 20 evidence/video/gameplay.mp4
+          mkdir -p evidence/frames evidence/audio evidence/video
+          MC_MEMMAP="$PWD/build/memmap.lua" MC_EVIDENCE="$PWD/evidence" \
+          MC_LABELS="$PWD/build/labels.txt" MC_LEVEL="$PWD/build/level.json" \
+            timeout 300 xvfb-run -a fceux --loadlua "$PWD/tools/emu/run_proof.lua" \
+            "$PWD/build/mario-contra.nes" > emu.log 2>&1
+          cat evidence/session.log | tail -20
+          test -s evidence/proof_report.json
+          python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv \
+            --wav evidence/audio/apu_full.wav --segments evidence/audio/segments
+          python3 tools/emu/clip_audio.py --report evidence/proof_report.json \
+            --wav evidence/audio/apu_full.wav --out evidence/audio
+          ffmpeg -y -hide_banner -loglevel error -framerate 30 -pattern_type glob \
+            -i 'evidence/frames/frame_*.png' -c:v libx264 -pix_fmt yuv420p -crf 18 \
+            -movflags +faststart evidence/video/gameplay.mp4
+          ffmpeg -y -hide_banner -loglevel error -framerate 30 -pattern_type glob \
+            -i 'evidence/frames/frame_*.png' -i evidence/audio/apu_full.wav -shortest \
+            -c:v libx264 -pix_fmt yuv420p -crf 18 -c:a aac -b:a 128k \
+            -movflags +faststart evidence/video/gameplay_with_apu.mp4
           ffmpeg -y -hide_banner -loglevel error -i evidence/video/gameplay.mp4 \
-            -vf "fps=12,scale=512:-1:flags=neighbor" evidence/video/gameplay.gif
+            -vf "fps=15,scale=512:-1:flags=neighbor" -loop 0 evidence/video/gameplay.gif
           python3 tools/checks/audit_report.py
+      - name: name the proof screenshots (weapon states, HUD, recoil)
+        run: python3 tools/checks/name_frames.py
       - name: package (unpacked sources + build outputs, per-platform manifests)
         run: |
           chmod +x packaging/package.sh

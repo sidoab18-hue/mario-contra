@@ -60,6 +60,20 @@ def main():
     md.append(f"- Mario 16x16 body blocks observed: {body_tiles}")
     md.append(f"- APU register writes captured: **{apu}** (audio synthesised from this trace)")
     md.append('')
+    shots_md = os.path.join(EV, 'shots', 'index.md')
+    if os.path.exists(shots_md):
+        md.append('## Named screenshots (evidence/shots/)')
+        md.append('')
+        for line in open(shots_md).read().splitlines():
+            if line.startswith('| `'):
+                cells = [c.strip() for c in line.strip().strip('|').split('|')]
+                md.append(f'- `{cells[0].strip(chr(96))}` (frame {cells[1]}): {cells[2]}')
+        md.append('')
+    video = os.path.join(EV, 'video', 'gameplay_with_apu.mp4')
+    if os.path.exists(video):
+        md.append(f'- video with real APU audio: `{video}` '
+                  f'({os.path.getsize(video) // 1024} KiB)')
+        md.append('')
     if SEVERITY:
         md.append('## FAILED')
         for s in SEVERITY:
