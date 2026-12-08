@@ -186,8 +186,14 @@ local frames_written = 0
 local shot_ok = pcall(function() gui.savescreenshotas(ev("frames/frame_0000.png")) end)
 if not shot_ok then print("PROOF warning: gui.savescreenshotas unavailable, frames may be skipped") end
 
+local settle_deadline = os.time() + 420   -- wall clock guard: never hang the job
 while frames() < total do
   local f = frames()
+  if os.time() > settle_deadline then
+    print("PROOF aborted: wall clock guard hit at frame " .. tostring(f))
+    write_apu()
+    break
+  end
   joypad.set(1, input_for(f))
   emu.frameadvance()
   audit_frame()
@@ -225,6 +231,8 @@ while frames() < total do
 end
 
 -- ---------------- artefacts ----------------
+local ph = {}
+for k, v in pairs(phase_at) do ph[#ph + 1] = string.format('"%s": %d', k, v) end
 local function write_lines(path, t)
   local f = io.open(path, "wb")
   f:write(table.concat(t, "\n") .. "\n")
