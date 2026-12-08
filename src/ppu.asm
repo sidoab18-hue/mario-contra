@@ -68,20 +68,29 @@ ppu_build_level:
         sta PPUADDR
         lda #$00
         sta PPUADDR                  ; VRAM cursor = $2000, increment 1
-        ; 960 bytes = 4 x 240. One loop, four absolute,X reads: an 8-bit index
-        ; can never wrap, so every byte of the field is uploaded exactly once.
-        ldx #0
-@r:     lda level_nt+0,x
+        ; 960 bytes = 4 blocks of 240, written strictly in order through a
+        ; 16-bit pointer (an 8-bit index wraps at 256 and an interleaved
+        ; write order scrambles the field - both bit us before).
+        lda #<level_nt
+        sta nt_ptr
+        lda #>level_nt
+        sta nt_ptr+1
+        ldx #4
+@blk:   ldy #0
+@b:     lda (nt_ptr),y
         sta PPUDATA
-        lda level_nt+240,x
-        sta PPUDATA
-        lda level_nt+480,x
-        sta PPUDATA
-        lda level_nt+720,x
-        sta PPUDATA
-        inx
-        cpx #240
-        bne @r
+        iny
+        cpy #240
+        bne @b
+        lda nt_ptr                   ; advance the pointer by one block
+        clc
+        adc #240
+        sta nt_ptr
+        lda nt_ptr+1
+        adc #0
+        sta nt_ptr+1
+        dex
+        bne @blk
         ; ---- attribute table : uniform palette 0, 64 bytes at $23C0 ----
         lda #$23
         sta PPUADDR
