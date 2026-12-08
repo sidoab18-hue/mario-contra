@@ -61,6 +61,49 @@ if os.getenv("MC_APU_DUMP") == "1" then
   os.exit(0)
 end
 
+-- ---------------- ground calibration (deterministic) ----------------
+-- The floor rows come from the level data the ROM is built from, so the
+-- harness never guesses where Mario should stand. build/level.json is written
+-- by tools/level/levelbuild.py next to the .nes.
+local FLOOR_TOP, FLOOR_BOTTOM = 24 * 8, 30 * 8    -- stage1: solid rows 24..29
+do
+  local path = os.getenv("MC_LEVEL") or "build/level.json"
+  local f = io.open(path, "r")
+  if f then
+    local txt = f:read("*a")
+    f:close()
+    local rows = {}
+    for r in txt:gmatch('"([%s%#=bfch]+)"') do rows[#rows + 1] = r end
+    local first_solid = nil
+    for i, r in ipairs(rows) do
+      if r:find("[#=]") and not first_solid then first_solid = i - 1 end
+    end
+    if first_solid then
+      FLOOR_TOP = first_solid * 8
+      FLOOR_BOTTOM = (#rows) * 8
+      print(string.format("PROOF level: %d rows, floor top y=%d", #rows, FLOOR_TOP))
+    end
+  end
+end
+
+-- park mario on the floor before the scripted session starts
+local function settle()
+  local guard = 0
+  while rd(R.p_y_hi) < FLOOR_TOP and guard < 240 do
+    emu.frameadvance()
+    guard = guard + 1
+  end
+  local wait = 0
+  while (rd(R.p_flags) % 2 == 0) and wait < 300 do    -- wait for FLAG_GROUND
+    emu.frameadvance()
+    wait = wait + 1
+  end
+  guard = guard + wait
+  print(string.format("PROOF settle: y=%d x=%d grounded=%d frames=%d",
+        rd(R.p_y_hi), rd(R.p_x_hi), rd(R.p_flags) % 2, guard))
+end
+settle()
+
 -- ---------------- OAM / sprite audit ----------------
 local audit = {"frame,sprites,max_per_scanline,worst_scanline,stuck,"
   .. "body_tl,body_br,body_x,body_y,weapon,ammo,shots,active_bullets,mario_ground"}
@@ -71,7 +114,7 @@ local function audit_frame()
   for s = 0, 63 do
     local y = rd(0x200 + s * 4)
     local x = rd(0x203 + s * 4)
-    if y < 0xEF then
+    if y < 0xEF then          -- $F8..$FF = parked off-screen, not a live sprite
       active = active + 1
       if x == 0 or y == 0 then stuck = stuck + 1 end
       local row = math.floor((y + 1) / 8)
