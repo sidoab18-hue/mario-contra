@@ -15,8 +15,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - name: install the toolchain (asm6f, fceux, ffmpeg) inside the runner
+        timeout-minutes: 12
         run: bash tools/ci/install_toolchain.sh
       - name: build assets + ROM
+        timeout-minutes: 8
         run: |
           python3 tools/chr/chrbuild.py --repo-root .
           python3 tools/level/levelbuild.py --repo-root . --name stage1
@@ -24,16 +26,23 @@ jobs:
           /opt/asm6f/asm6f -f -l main.asm build/mario-contra.nes build/labels.txt
           python3 tools/checks/check_rom.py --update
       - name: run deterministic emulator session
-        timeout-minutes: 12
+        timeout-minutes: 10
         run: |
+          mkdir -p evidence/frames evidence/audio evidence/video
           set +e
-          SDL_AUDIODRIVER=dummy timeout 600 xvfb-run -a fceux --sound 1 \
-            --loadlua "$GITHUB_WORKSPACE/tools/emu/run_proof.lua" \
-            build/mario-contra.nes > emu.log 2>&1
-          echo "fceux exit=$?"
-          grep PROOF emu.log | tail -20
-          ls -l evidence/frames | head -5
-          ls evidence/frames | wc -l
+          timeout 300 xvfb-run -a fceux --loadlua "$PWD/tools/emu/run_proof.lua" \
+            "$PWD/build/mario-contra.nes" > emu.log 2>&1
+          rc=$?
+          echo "fceux exit=$rc  (0 clean, 124 timeout, 139 crash)"
+          grep -a "PROOF" emu.log | tail -25
+          echo "frames captured: $(ls evidence/frames/*.png 2>/dev/null | wc -l)"
+          ls -l evidence/*.csv evidence/*.json 2>/dev/null
+          if [ ! -s evidence/proof_report.json ]; then
+            echo "::error::the emulator session produced no proof report"
+            tail -40 emu.log
+            exit 1
+          fi
+          cat evidence/proof_report.json
       - name: synthesise APU audio from the real register trace
         run: |
           python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv \

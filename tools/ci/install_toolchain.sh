@@ -4,29 +4,41 @@
 #   fceux   NES emulator (headless through Xvfb)
 #   ffmpeg  video/audio post-processing
 #   xvfb    virtual X server for fceux
+#
+# Every phase is timed and bounded: a stalled download fails fast instead of
+# burning the job timeout (a previous run hung here for 20+ minutes).
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-sudo -E apt-get update -qq -o Acquire::Retries=3
-sudo -E apt-get install -y -qq -o Dpkg::Options::=--force-confdef \
-     -o Dpkg::Options::=--force-confold fceux xvfb ffmpeg imagemagick jq > /dev/null
+phase() { echo "=== $* at $(date -u +%H:%M:%S)"; }
 
-echo "apt install finished: $(date -u +%H:%M:%S)"
+phase "apt update"
+timeout 240 sudo -E apt-get update -qq -o Acquire::Retries=3 || echo "WARN: apt update timed out, continuing with the cached index"
+
+phase "apt install fceux xvfb ffmpeg jq"
+timeout 420 sudo -E apt-get install -y -qq \
+  -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+  -o Acquire::Retries=3 fceux xvfb ffmpeg jq \
+  || echo "WARN: apt install did not finish cleanly"
+
+phase "verify the emulator"
+command -v fceux || true
+fceux --help 2>&1 | head -1 || true
+command -v xvfb-run || true
+ffmpeg -version | head -1 || true
+
 ASM6F_DEST=/opt/asm6f/asm6f
 if [ ! -x "$ASM6F_DEST" ]; then
+  phase "build asm6f from source"
   WORK=$(mktemp -d)
-  echo "fetching freem/asm6f source"
-  curl -fsSL --retry 3 -o "$WORK/asm6f.c" \
+  timeout 120 curl -fsSL --retry 3 -o "$WORK/asm6f.c" \
     https://raw.githubusercontent.com/freem/asm6f/master/asm6f.c
   gcc -O2 -w -o "$WORK/asm6f" "$WORK/asm6f.c"
   sudo install -d -m 0755 /opt/asm6f
   sudo install -m 0755 "$WORK/asm6f" "$ASM6F_DEST"
   rm -rf "$WORK"
-  echo "asm6f built from source: $ASM6F_DEST"
 else
-  echo "asm6f already cached on the runner image"
+  phase "asm6f already present on the runner image"
 fi
-echo "toolchain ready: $(date -u +%H:%M:%S)"
 echo "ASM6F=$ASM6F_DEST"
-"$ASM6F_DEST" 2>&1 | head -2 || true
-echo "fceux: $(command -v fceux)"
-echo "ffmpeg: $(ffmpeg -version | head -1)"
+"$ASM6F_DEST" 2>&1 | head -1 || true
+phase "toolchain ready"
