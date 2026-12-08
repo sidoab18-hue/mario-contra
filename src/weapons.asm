@@ -33,18 +33,21 @@ weapon_init:
         sta p_recoil
         sta p_kick
         sta select_latch
-        sta hud_dirty
-        lda #W_PUMP
-        jsr weapon_set_ammo          ; marks HUD dirty
-        lda #40
-        sta wpn_ammo_pump
-        lda #90
-        sta wpn_ammo_ak
-        lda #180
-        sta wpn_ammo_smg
+        jsr weapon_set_ammo          ; fills every magazine + marks the HUD dirty
         rts
 
+; ------------------------------------------------------------
+; weapon_set_ammo : reload every weapon to its starting magazine
+; ------------------------------------------------------------
 weapon_set_ammo:
+        ldx #0
+@fill:  lda ammo_start,x
+        sta wpn_ammo_pump,x
+        inx
+        cpx #W_COUNT
+        bne @fill
+        lda #1
+        sta hud_dirty
         rts
 
 ; ------------------------------------------------------------
@@ -212,8 +215,8 @@ bullet_spawn:
         sta BL_Y,x
         ldy tmp1                     ; pellet index
         beq @spread_done
-        ldy tmp2
-        lda weapon_table+W_SPREAD,y  ; 3 px per pellet (pump only)
+        ldy cur_weapon
+        lda weapon_table+W_SPREAD,y  ; 2 px per pellet (pump only)
         beq @spread_done
         sta tmp3
 @spread_loop:
@@ -224,8 +227,8 @@ bullet_spawn:
         dec tmp3
         bne @spread_loop
 @spread_done:
-        ; ---- speed / direction ----
-        ldy tmp2
+        ; ---- speed / direction : the row index is the WEAPON, not the slot ----
+        ldy cur_weapon
         lda weapon_table+W_SPEED,y
         sta BL_VX,x
         lda #0
@@ -236,7 +239,7 @@ bullet_spawn:
         lda #1
         sta BL_DIR,x
 @dir_ok:
-        ldy tmp2
+        ldy cur_weapon
         lda weapon_table+W_TTL,y
         sta BL_TTL,x
         lda cur_weapon

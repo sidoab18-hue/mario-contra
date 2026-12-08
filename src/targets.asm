@@ -76,7 +76,7 @@ bullet_hit_test:
         eor #$FF
         clc
         adc #1
-@hpos:  cmp #14
+@hpos:  cmp #20                      ; 16 px body + bullet width
         bcs @tg_next
         ; ---- vertical distance ----
         lda BL_Y,x
@@ -86,7 +86,7 @@ bullet_hit_test:
         eor #$FF
         clc
         adc #1
-@vpos:  cmp #14
+@vpos:  cmp #24                      ; 16 px body + bullet height
         bcs @tg_next
         ; ---- hit confirmed ----
         ldy BL_INDEX
