@@ -1,19 +1,26 @@
-local log = {}
-local function L(s) print(s) end
-L("PROBE framecount=" .. tostring(emu.framecount()))
-emu.frameadvance(); emu.frameadvance()
-L("PROBE after2 framecount=" .. tostring(emu.framecount()))
-local b = memory.readbyterange(0x0000, 4)
-L("PROBE readbyterange=" .. tostring(b))
-L("PROBE emu.read=" .. tostring(emu.read(0x0000)))
-local ok, err = pcall(function()
-  local f = io.open("probe_out.txt", "wb")
-  f:write("hello-from-lua\n")
-  f:close()
-end)
-L("PROBE io_ok=" .. tostring(ok) .. " err=" .. tostring(err))
-local ok2, gd = pcall(function() return gui.gdscreenshot() end)
-L("PROBE gd_ok=" .. tostring(ok2) .. " len=" .. tostring(gd and #gd))
-local ok3, ram = pcall(function() return memory.getregister("x") end)
-L("PROBE reg_ok=" .. tostring(ok3) .. " x=" .. tostring(ram))
+-- probe 2: capability matrix of the headless FCEUX harness
+local function say(s) print("PROBE " .. s) end
+local function try(name, fn)
+  local ok, res = pcall(fn)
+  say(name .. " ok=" .. tostring(ok) .. " val=" .. tostring(res))
+  return ok, res
+end
+
+say("start framecount=" .. tostring(emu and emu.framecount and emu.framecount()))
+emu.frameadvance(); emu.frameadvance(); emu.frameadvance()
+try("memory.readbyte", function() return memory.readbyte(0x0000) end)
+try("emu.framecount", function() return emu.framecount() end)
+try("memory.getregister", function() return memory.getregister("x") end)
+try("joypad.set", function() joypad.set(1, {A=true}); return "set" end)
+try("speedmode.normal", function() speedmode.normal(); return "ok" end)
+try("sound.getregister", function() return sound.getregister(0x4000) end)
+try("gd screenshot", function() local g = gui.gdscreenshot(); return type(g) .. ":" .. #g end)
+try("io open", function() local f = io.open("/tmp/probe_out.txt","wb"); f:write("ok\n"); f:close(); return "written" end)
+try("os.time", function() return os.time() end)
+try("emu.registerbefore", function() emu.registerbefore(function() end); return "reg" end)
+-- verify the ROM is actually executing: write a byte from Lua, read it back next frame
+memory.writebyte(0x0010, 0)
+for i = 1, 30 do emu.frameadvance() end
+try("ram watch 0x0000 (INC loop)", function() return memory.readbyte(0x0000) end)
+say("done")
 os.exit(0)
