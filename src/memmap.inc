@@ -50,6 +50,8 @@ ppu_hi        = $1C
 wrk_lo        = $1D
 wrk_hi        = $1E
 nt_ptr        = $F5           ; 2 bytes: nametable read pointer (collision)
+line_mark     = $F8           ; scratch: scanline currently being counted
+line_count    = $F9           ; scratch: sprites seen on that scanline
 
 ; ---- player (16-bit 8.8 fixed point world position) ----
 p_x_lo        = $20

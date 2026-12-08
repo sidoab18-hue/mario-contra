@@ -119,6 +119,44 @@ oam_build:
         jsr oam_muzzle
         jsr oam_bullets
         jsr oam_targets
+        jsr oam_budget
+        rts
+
+; ------------------------------------------------------------
+; oam_budget : hardware rule - a scanline carries at most 8 sprites.
+;   Walks the 64 slots in display order and parks (y=$F8) any sprite that
+;   would be the 9th on its scanline, so the PPU never drops sprites by
+;   itself and the picture never glitches. Runs after every builder.
+; ------------------------------------------------------------
+SPR_PARKED = $F8
+oam_budget:
+        lda #0
+        sta line_count               ; counter lives in one byte: only one
+        sta line_mark                ; scanline is ever counted at a time
+        ldy #0                       ; slot
+@slot:  lda OAM_SHADOW+0,y           ; y
+        cmp #SPR_PARKED
+        bcs @next                    ; already parked
+        cmp line_mark
+        beq @count
+        ; new scanline: restart the counter
+        sta line_mark
+        ldx #0
+        stx line_count
+@count: inc line_count
+        lda line_count
+        cmp #9
+        bcc @next
+        ; 9th sprite on this scanline -> park it (and its 8px tail)
+        lda #SPR_PARKED
+        sta OAM_SHADOW+0,y
+        sta OAM_SHADOW+4,y
+@next:  iny
+        iny
+        iny
+        iny
+        cpy #252
+        bne @slot
         rts
 
 oam_clear:
