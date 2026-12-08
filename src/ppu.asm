@@ -33,6 +33,14 @@ ppu_upload_palettes:
         inx
         cpx #32
         bne @l
+        ; ---- backdrop last : $3F10 mirrors $3F00, so writing sprite colour 0
+        ;      would otherwise overwrite the backdrop with black ----
+        lda #$3F
+        sta PPUADDR
+        lda #$00
+        sta PPUADDR
+        lda palette_data
+        sta PPUDATA
         ; ---- attribute table : uniform palette 0 ----
         lda #$23
         sta ppu_hi
