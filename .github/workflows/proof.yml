@@ -14,7 +14,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - run: bash tools/ci/install_toolchain.sh
+      - name: install the toolchain (asm6f, fceux, ffmpeg) inside the runner
+        run: bash tools/ci/install_toolchain.sh
       - name: build assets + ROM
         run: |
           python3 tools/chr/chrbuild.py --repo-root .
@@ -37,24 +38,36 @@ jobs:
         run: |
           python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv \
             --wav evidence/audio/apu_full.wav --segments evidence/audio/segments
-          ls -l evidence/audio | head
+          python3 tools/emu/clip_audio.py --report evidence/proof_report.json \
+            --wav evidence/audio/apu_full.wav --out evidence/audio
+          ls -l evidence/audio
       - name: build video (MP4 30fps from the PNG frames)
         run: |
-          ffmpeg -y -hide_banner -loglevel error -framerate 15 \
+          set -e
+          mkdir -p evidence/video
+          n=$(ls evidence/frames/frame_*.png | wc -l)
+          echo "source frames: $n"
+          test "$n" -gt 30
+          # every 3rd emulator frame is captured -> 20.03 fps of capture,
+          # played back at 30 fps for a smooth 1.5x-rate proof clip
+          ffmpeg -y -hide_banner -loglevel error -framerate 30 \
             -pattern_type glob -i 'evidence/frames/frame_*.png' \
-            -c:v libx264 -pix_fmt yuv420p -crf 20 evidence/video/gameplay.mp4 || \
-          (mkdir -p evidence/video && ffmpeg -y -hide_banner -loglevel error -framerate 15 \
+            -c:v libx264 -pix_fmt yuv420p -crf 18 -movflags +faststart \
+            evidence/video/gameplay.mp4
+          ffmpeg -y -hide_banner -loglevel error -framerate 30 \
             -pattern_type glob -i 'evidence/frames/frame_*.png' \
-            -c:v libx264 -pix_fmt yuv420p -crf 20 evidence/video/gameplay.mp4)
+            -i evidence/audio/apu_full.wav -shortest \
+            -c:v libx264 -pix_fmt yuv420p -crf 18 -c:a aac -b:a 128k \
+            -movflags +faststart evidence/video/gameplay_with_apu.mp4
           ffmpeg -y -hide_banner -loglevel error -i evidence/video/gameplay.mp4 \
-            -vf "fps=12,scale=512:-1:flags=neighbor" evidence/video/gameplay.gif
-          ffmpeg -y -hide_banner -loglevel error -i evidence/video/gameplay.mp4 \
-            -i evidence/audio/apu_full.wav -shortest -c:v copy -c:a aac \
-            evidence/video/gameplay_with_apu.mp4
+            -vf "fps=15,scale=512:-1:flags=neighbor" -loop 0 evidence/video/gameplay.gif
+          ffprobe -v error -show_entries stream=width,height,nb_frames,r_frame_rate \
+            -of default=nw=1 evidence/video/gameplay.mp4
           ls -l evidence/video
       - name: audit report (OAM budget / sprite stability / weapon stats)
         run: python3 tools/checks/audit_report.py
       - name: upload proof bundle
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: proof-bundle
