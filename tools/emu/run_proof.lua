@@ -260,10 +260,10 @@ while frames() < total do
   -- one place decides the pad state: scripted input + aim hold while firing
   local pin = input_for(f)
   local burning = (rd(R.muzzle_timer) ~= 0) or (rd(R.p_shoot_cd) ~= 0)
-  if burning then
+  if pin.b then
     pin.left, pin.right = false, false          -- stand still, stable aim
-    local off = rd(R.TG_Y) - rd(R.p_y_hi)
-    if off > 18 then pin.down = true elseif off < 18 then pin.up = true end
+    local off = rd(R.TG_Y) - (rd(R.p_y_hi) - 14)
+    if off > 0 then pin.down = true elseif off < 0 then pin.up = true end
   end
   if os.getenv("MC_NOINPUT") ~= "1" then joypad.set(1, pin) end
   if os.time() > settle_deadline then

@@ -257,22 +257,24 @@ solid_at_point:
         bcs @sky
         cmp #5                       ; rows 0..4 = HUD, walkable-free zone
         bcc @sky
-        ; address = level_nt + row*32, then index the column with Y.
-        ; A bare 8-bit accumulate wrapped for rows >= 8, which made the whole
-        ; floor invisible to the collision test.
-        lda #>level_nt               ; C = 0 before the accumulate
-        sta nt_ptr+1
+        ; address = level_nt + page*256 + (row & 7)*32 + column, where
+        ; page = row >> 3. A single 8-bit accumulate of row*32 wrapped for
+        ; rows >= 8, which is exactly why the floor used to be invisible to
+        ; the collision test (an 8-bit bug, not a gameplay bug).
         lda wrk_hi
+        and #%00000111               ; row & 7
         asl
         asl
         asl
         asl
-        asl                          ; row*32; the last shift carries into C
-        clc
-        adc #<level_nt
+        asl                          ; (row & 7) * 32, always <= 224
         sta nt_ptr
-        lda nt_ptr+1
-        adc #0                       ; +1 when row*32 overflowed 8 bits
+        lda wrk_hi
+        lsr
+        lsr
+        lsr                          ; page = row >> 3
+        clc
+        adc #>level_nt
         sta nt_ptr+1
         ldy wrk_lo                   ; tile column
         lda (nt_ptr),y

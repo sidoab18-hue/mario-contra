@@ -16,7 +16,9 @@ targets_init:
         sta TG_X+2
         ldx #0
 @loop:
-        lda #152
+        ; dummy top row = Mario's chest line (p_y 176 + 4) so the bullets and the
+        ; dummies share a scanline band without ever stacking two objects
+        lda #180
         sta TG_Y,x
         lda #TG_HP_START
         sta TG_HP,x
