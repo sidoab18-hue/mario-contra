@@ -6,7 +6,7 @@
 ; ============================================================
 ACCEL    = 1                  ; px/frame^2 (8.8 fixed, low byte)
 MAX_RUN  = 2                  ; px/frame
-JUMP_VEL = $FE                ; -2.0 px/frame
+JUMP_VEL = $FA                ; -6.0 px/frame -> apex ~32 px (4 tiles), ~11 frames up
 GRAVITY  = $0090              ; +0.5625 px/frame^2
 MAX_FALL = 4
 X_MIN    = 8
