@@ -160,13 +160,13 @@ oam_budget:
         rts
 
 oam_clear:
-        ; park every sprite on scanline $F8 (off-screen). ys and xs are both
-        ; written: a 0 in the X byte makes a hidden sprite indistinguishable
-        ; from a broken one, which the proof audit would (rightly) flag.
+        ; park every sprite on scanline $F8 (off-screen) with X=$FF, so a
+        ; sprite left at x=0/tile=0 is always a real bug rather than a parked
+        ; slot, and the proof audit can tell them apart.
         ldx #0
 @c:     lda #$F8
         sta OAM_SHADOW,x
-        lda #$00
+        lda #$FF
         sta OAM_SHADOW+3,x
         inx
         inx

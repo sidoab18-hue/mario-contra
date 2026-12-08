@@ -115,18 +115,28 @@ local audit = {"frame,sprites,max_per_scanline,worst_scanline,stuck,"
   .. "body_tl,body_br,body_x,body_y,weapon,ammo,shots,active_bullets,mario_ground"}
 local max_line_all = 0
 local last_over = nil
+local last_stuck = nil
 
 local function audit_frame()
   local counts, active, stuck = {}, 0, 0
+  local offenders = {}
   for s = 0, 63 do
     local y = rd(0x200 + s * 4)
     local x = rd(0x203 + s * 4)
+    local tile = rd(0x201 + s * 4)
     if y < 0xEF then          -- $F8..$FF = parked off-screen, not a live sprite
       active = active + 1
-      if x == 0 or y == 0 then stuck = stuck + 1 end
-      local row = math.floor((y + 1) / 8)
-      counts[row] = (counts[row] or 0) + 1
+      if x == 0 or y == 0 or tile == 0 then
+        stuck = stuck + 1
+        offenders[#offenders + 1] = s .. "(" .. y .. "," .. x .. "," .. tile .. ")"
+      end
+      -- the hardware limit is per exact scanline, which is what the PPU uses
+      counts[y] = (counts[y] or 0) + 1
     end
+  end
+  if #offenders > 0 and (not last_stuck or frames() - last_stuck > 60) then
+    last_stuck = frames()
+    log("PROOF stuck sprites at frame " .. frames() .. ": " .. table.concat(offenders, " "))
   end
   local worst, worst_row = 0, -1
   for row, c in pairs(counts) do
