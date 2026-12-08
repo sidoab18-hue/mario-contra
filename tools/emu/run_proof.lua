@@ -24,6 +24,11 @@ local function frames() return emu.framecount() end
 local EVID = os.getenv("MC_EVIDENCE") or "evidence"
 os.execute("mkdir -p " .. EVID .. "/frames")
 local function ev(name) return EVID .. "/" .. name end
+-- fceux swallows Lua print() on stdout, so diagnostics go to a file too
+local LOGF = io.open(ev("session.log"), "wb")
+local function log(s)
+  if LOGF then LOGF:write(s .. "\n"); LOGF:flush() end
+end
 
 -- ---------------- APU write hooks (ground truth) ----------------
 local apu_lines = {"frame,reg,value"}
@@ -42,7 +47,7 @@ local ok_hooks, hook_err = pcall(function()
 end)
 if not ok_hooks then
   LOG_APU = false
-  print("PROOF apu-hooks-unavailable: " .. tostring(hook_err))
+  log("PROOF apu-hooks-unavailable: " .. tostring(hook_err))
 end
 
 local function write_apu()
@@ -57,8 +62,9 @@ if os.getenv("MC_APU_DUMP") == "1" then
   local n = 0
   while emu.framecount() < 240 do emu.frameadvance() end
   write_apu()
-  print("PROOF dump trace lines=" .. tostring(#apu_lines - 1))
-  os.exit(0)
+  log("PROOF dump trace lines=" .. tostring(#apu_lines - 1))
+  if LOGF then LOGF:close() end
+os.exit(0)
 end
 
 -- ---------------- ground calibration (deterministic) ----------------
@@ -81,7 +87,7 @@ do
     if first_solid then
       FLOOR_TOP = first_solid * 8
       FLOOR_BOTTOM = (#rows) * 8
-      print(string.format("PROOF level: %d rows, floor top y=%d", #rows, FLOOR_TOP))
+      log(string.format("PROOF level: %d rows, floor top y=%d", #rows, FLOOR_TOP))
     end
   end
 end
@@ -99,7 +105,7 @@ local function settle()
     wait = wait + 1
   end
   guard = guard + wait
-  print(string.format("PROOF settle: y=%d x=%d grounded=%d frames=%d",
+  log(string.format("PROOF settle: y=%d x=%d grounded=%d frames=%d",
         rd(R.p_y_hi), rd(R.p_x_hi), rd(R.p_flags) % 2, guard))
 end
 settle()
@@ -131,7 +137,7 @@ local function audit_frame()
     last_over = frames()
     local list = {}
     for row, c in pairs(counts) do if c > 8 then list[#list + 1] = row .. ":" .. c end end
-    print("PROOF over-budget rows at frame " .. frames() .. " -> " .. table.concat(list, " "))
+    log("PROOF over-budget rows at frame " .. frames() .. " -> " .. table.concat(list, " "))
   end
   local bullets = 0
   for i = 0, R.BL_MAX - 1 do
@@ -246,7 +252,7 @@ local prev_w = rd(R.cur_weapon)
 local switches, events = 0, {}
 local frames_written = 0
 local shot_ok = pcall(function() gui.savescreenshotas(ev("frames/frame_0000.png")) end)
-if not shot_ok then print("PROOF warning: gui.savescreenshotas unavailable, frames may be skipped") end
+if not shot_ok then log("PROOF warning: gui.savescreenshotas unavailable, frames may be skipped") end
 
 local settle_deadline = os.time() + 420   -- wall clock guard: never hang the job
 while frames() < total do
@@ -261,7 +267,7 @@ while frames() < total do
   end
   if os.getenv("MC_NOINPUT") ~= "1" then joypad.set(1, pin) end
   if os.time() > settle_deadline then
-    print("PROOF aborted: wall clock guard hit at frame " .. tostring(f))
+    log("PROOF aborted: wall clock guard hit at frame " .. tostring(f))
     write_apu()
     break
   end
@@ -295,7 +301,7 @@ while frames() < total do
     if ok then frames_written = frames_written + 1 end
   end
   if f % 30 == 0 then
-    print(string.format("PROOF f=%d weapon=%d ammo=%d/%d/%d shots=%d hits=%d sprites_max=%d",
+    log(string.format("PROOF f=%d weapon=%d ammo=%d/%d/%d shots=%d hits=%d sprites_max=%d",
       f, w, ammo[1], ammo[2], ammo[3], rd(R.shots_total), rd(R.hits_total), max_line_all))
   end
 end
@@ -338,5 +344,6 @@ local report = string.format([[
 local rf = io.open(ev("proof_report.json"), "wb")
 rf:write(report)
 rf:close()
-print("PROOF report: " .. report)
+log("PROOF report: " .. report)
+if LOGF then LOGF:close() end
 os.exit(0)

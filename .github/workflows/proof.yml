@@ -39,7 +39,8 @@ jobs:
             "$PWD/build/mario-contra.nes" > emu.log 2>&1
           rc=$?
           echo "fceux exit=$rc  (0 clean, 124 timeout, 139 crash)"
-          grep -a "PROOF" emu.log | tail -25
+          echo "--- session log (written by the Lua harness) ---"
+          cat evidence/session.log 2>/dev/null | tail -30
           echo "frames captured: $(ls evidence/frames/*.png 2>/dev/null | wc -l)"
           ls -l evidence/*.csv evidence/*.json 2>/dev/null
           if [ ! -s evidence/proof_report.json ]; then
@@ -103,6 +104,7 @@ jobs:
             evidence/video
             evidence/audio
             evidence/oam_audit.csv
+            evidence/session.log
             evidence/timeline.csv
             evidence/apu_trace.csv
             apu_dump.log
