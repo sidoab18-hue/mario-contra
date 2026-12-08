@@ -42,6 +42,8 @@ def main():
         timeline = list(csv.DictReader(open(tl_path)))
     airborne = len(rows) - grounded
     vy_vals = {int(r['vy']) for r in timeline}
+    # p_vy is a SIGNED 8.8 high byte: 250..255 mean -6..-1, not +250
+    vy_signed = {v - 256 if v > 127 else v for v in vy_vals}
     ys = [int(r['mario_y']) for r in timeline]
     hits = rep['hits']
     if max_line > 8:
@@ -59,8 +61,8 @@ def main():
     if timeline:
         if airborne == 0:
             SEVERITY.append('mario never left the ground: the scripted jumps did not fire')
-        if not any(v < 0 for v in vy_vals):
-            SEVERITY.append(f'p_vy never went negative: no upward velocity, jumps clamped ({sorted(vy_vals)})')
+        if not any(v < 0 for v in vy_signed):
+            SEVERITY.append(f'p_vy never went negative: no upward velocity, jumps clamped ({sorted(vy_signed)})')
         if ys and (max(ys) - min(ys)) < 8:
             SEVERITY.append(f'mario y never changed by more than {max(ys) - min(ys)} px: no jump arc')
 
@@ -77,7 +79,8 @@ def main():
     md.append(f"- Mario 16x16 body blocks observed: {body_tiles}")
     if timeline:
         md.append(f"- airborne frames: **{airborne}** of {len(rows)} sampled, "
-                  f"jump apex {min(ys)} (ground {max(ys)}), vy values seen {sorted(vy_vals)}")
+                  f"jump apex y={min(ys)} (ground y={max(ys)}, {max(ys) - min(ys)} px of arc), "
+                  f"signed vy seen {sorted(vy_signed)}")
     md.append(f"- APU register writes captured: **{apu}** (audio synthesised from this trace)")
     md.append('')
     shots_md = os.path.join(EV, 'shots', 'index.md')
