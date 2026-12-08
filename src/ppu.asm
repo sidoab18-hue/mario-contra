@@ -65,37 +65,28 @@ ppu_enable:
 ; ------------------------------------------------------------
 ppu_build_level:
         lda #$20
-        sta ppu_hi
+        sta PPUADDR
         lda #$00
-        sta ppu_lo
-        jsr ppu_addr_set
-        lda #0
-        sta level_idx
-        lda #(LEVEL_ROWS * LEVEL_COLS) / 256 ; 960/256 = 3 full pages (768 bytes)
-        sta level_pages
-        ; 960 bytes = 3 x 256 + 192: the tail is a fixed extra run
-@page:  ldx #0
-@b:     ldy level_idx
-        lda level_nt,y
+        sta PPUADDR                  ; VRAM cursor = $2000, increment 1
+        ; 960 bytes = 4 x 240. One loop, four absolute,X reads: an 8-bit index
+        ; can never wrap, so every byte of the field is uploaded exactly once.
+        ldx #0
+@r:     lda level_nt+0,x
         sta PPUDATA
-        inc level_idx
+        lda level_nt+240,x
+        sta PPUDATA
+        lda level_nt+480,x
+        sta PPUDATA
+        lda level_nt+720,x
+        sta PPUDATA
         inx
-        bne @b
-        dec level_pages
-        bne @page
-        ldx #192                             ; remaining 192 bytes (row 24..29)
-@tail:  ldy level_idx
-        lda level_nt,y
-        sta PPUDATA
-        inc level_idx
-        dex
-        bne @tail
-        ; ---- attribute table: uniform palette 0, 64 bytes at $23C0 ----
+        cpx #240
+        bne @r
+        ; ---- attribute table : uniform palette 0, 64 bytes at $23C0 ----
         lda #$23
-        sta ppu_hi
+        sta PPUADDR
         lda #$C0
-        sta ppu_lo
-        jsr ppu_addr_set
+        sta PPUADDR
         ldx #64
         lda #$00
 @at:    sta PPUDATA
