@@ -186,13 +186,16 @@ local acks = 0
 -- wrap every 256 frames. Comparing raw snapshots across a 300-frame session
 -- produced a nonsense work/frame of 0.0. Unwrap them into monotonic totals.
 local unwrap = {passes = nil, ticks = nil, passes_total = 0, ticks_total = 0}
-local function unwrapped(key, raw, width)
-  local prev = unwrap[key]
-  if prev == nil then unwrap[key] = raw return unwrap[key + '_total'] end
-  local step = (raw - prev) % width
-  unwrap[key + '_total'] = unwrap[key + '_total'] + step
-  unwrap[key] = raw
-  return unwrap[key + '_total']
+local function unwrapped(name, raw, width)
+  local slot, total = name, name .. '_total'
+  local prev = unwrap[slot]
+  if prev == nil then
+    unwrap[slot] = raw
+    return unwrap[total]
+  end
+  unwrap[total] = unwrap[total] + ((raw - prev) % width)
+  unwrap[slot] = raw
+  return unwrap[total]
 end
 local perf_budget_ms = 1000.0 / 60.0988
 local lag_prev = nil
