@@ -4,6 +4,7 @@ on:
     tags: ['v*']
 permissions:
   contents: write
+  actions: write          # to dispatch updates-sync in the updates repo
 jobs:
   release:
     runs-on: ubuntu-24.04
@@ -53,6 +54,7 @@ jobs:
           bash packaging/package.sh
           ls -l dist
       - name: publish release
+        id: rel
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -65,3 +67,27 @@ jobs:
             evidence/audio/apu_full.wav
             evidence/chr_atlas.png
           body_path: CHANGELOG.md
+
+      # Close the loop with mario-contra-updates: as soon as a core release
+      # exists, tell the updates repo to rebuild its manifest from it. Without
+      # this, updates-sync only ever ran on its own 03:00 cron, and
+      # updates-verify then failed with "No such file or directory: manifest.json"
+      # because no manifest had ever been committed.
+      - name: notify mario-contra-updates (repository_dispatch)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          curl -s -o /tmp/dispatch.out -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/sidoab18-hue/mario-contra-updates/dispatches \
+            -d '{"event_type":"core-rom-released","client_payload":{"tag":"'"$GITHUB_REF_NAME"'","version":"'"$GITHUB_REF_NAME"'"}}' \
+            > /tmp/dispatch.code
+          code=$(cat /tmp/dispatch.code)
+          echo "dispatch HTTP $code"
+          if [ "$code" != "204" ]; then
+            echo "::warning::could not dispatch updates-sync (HTTP $code); the" \
+                 "updates repo will pick this release up on its next cron run"
+          fi
+          exit 0
