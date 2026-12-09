@@ -61,6 +61,7 @@ level_pages   = $FB           ; scratch: level upload page counter
 loop_passes    = $FC          ; 16-bit: main-loop passes completed (work done)
 loop_passes_hi = $FD
 vblank_ticks   = $FE          ; NMI ticks since reset (frames rendered)
+vblank_win     = $FF          ; 1 while inside the NMI/vblank service, else 0
 
 ; ---- player (16-bit 8.8 fixed point world position) ----
 p_x_lo        = $20

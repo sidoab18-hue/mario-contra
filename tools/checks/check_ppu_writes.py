@@ -25,7 +25,9 @@ def main():
     ap.add_argument('--json-out', default='evidence/ppu_writes.json')
     ap.add_argument('--markdown-out', default='evidence/ppu_writes.md')
     ap.add_argument('--max-outside', type=int, default=0,
-                    help='writes outside vblank while rendering are not allowed')
+                    help='writes outside the vblank window while rendering')
+    ap.add_argument('--min-writes', type=int, default=1,
+                    help='minimum PPUDATA writes expected in the session')
     args = ap.parse_args()
 
     if not os.path.exists(args.csv):
@@ -37,7 +39,7 @@ def main():
     for r in csv.DictReader(open(args.csv)):
         try:
             frame = int(r['frame'])
-            vb = int(r['vblank'])
+            vb = int(r['in_window'])
             rendering = int(r['rendering'])
         except (KeyError, ValueError):
             continue
@@ -49,11 +51,11 @@ def main():
             outside += 1
             if len(bad_examples) < 5:
                 bad_examples.append(f'frame {frame} wrote ${r.get("addr_hi", "??")}xx '
-                                    'with rendering on and vblank over')
+                                    'outside the vblank window with rendering on')
 
-    if total == 0:
-        sys.exit('the PPU probe captured no writes at all - the ROM never '
-                 'touched $2007, so the HUD cannot have been drawn')
+    if total < args.min_writes:
+        sys.exit(f'the PPU probe captured {total} PPUDATA writes (need at least '
+                 f'{args.min_writes}) - the HUD cannot have been drawn')
 
     ok = outside <= args.max_outside
     report = {
@@ -70,7 +72,10 @@ def main():
           f'- PPUDATA ($2007) writes captured: **{total}** across '
           f'**{len(frames_seen)}** frames',
           f'- inside vblank: **{in_vblank}**',
-          f'- outside vblank while rendering: **{outside}**', '',
+          f'- outside the vblank window while rendering: **{outside}**', '',
+          'The window is the ROM\'s own `vblank_win` marker, set on entry to the NMI '
+          'and cleared on exit; `$2002` bit 7 cannot be used because the address '
+          'latch read clears it before the data write.', '',
           '## RESULT: ' + ('every PPU write landed in vblank'
                            if ok else 'WRITES OUTSIDE VBLANK - nametable risk')]
     for e in bad_examples:

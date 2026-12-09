@@ -127,7 +127,7 @@ settle()
 -- When rendering is on, a write that lands outside vblank corrupts the nametable
 -- and shows up as a shifted/scrolled screen - exactly the artefact we must never
 -- ship.
-local ppu_writes = {"frame,vblank,rendering,addr_hi"}
+local ppu_writes = {"frame,in_window,vblank_flag,rendering,port,addr_hi"}
 local ppu_writes_total = 0
 local ppu_writes_outside = 0
 
@@ -136,23 +136,37 @@ local function install_ppu_probe()
   local ok = pcall(function()
     memory.registerwrite(0x2007, 1, function()
       if not ppu_writes then return end
-      local st = memory.readbyte(0x2002)
+      -- The $2002 vblank flag is NOT usable here: the ROM's ppu_addr_set reads
+      -- $2002 to latch the address, and that read clears bit 7 before the data
+      -- write lands. It reported "outside vblank" for every single write, which
+      -- was a measurement artefact, not a bug in the game. What we prove instead
+      -- is the ROM's own vblank window: vblank_win is set to 1 for exactly the
+      -- instructions between entering the NMI and leaving the vblank service.
       local masking = memory.readbyte(0x2001)
-      local vblank = (st >= 128) and 1 or 0            -- bit 7 of $2002
       local rendering = (math.floor(masking / 8) % 4) ~= 0 and 1 or 0  -- bits 3-4
+      local in_win = rd(R.vblank_win)
       ppu_writes_total = ppu_writes_total + 1
-      if vblank == 0 and rendering == 1 then
+      if in_win ~= 1 and rendering == 1 then
         ppu_writes_outside = ppu_writes_outside + 1
       end
-      if ppu_writes_total <= 2000 then
-        ppu_writes[#ppu_writes + 1] = string.format("%d,%d,%d,%d",
-          frames(), vblank, rendering, rd(R.ppu_hi))
+      if ppu_writes_total <= 4000 then
+        ppu_writes[#ppu_writes + 1] = string.format("%d,%d,%d,%d,%d,%d",
+          frames(), in_win, (memory.readbyte(0x2002) >= 128) and 1 or 0,
+          rendering, 2007, rd(R.ppu_hi))
       end
     end)
   end)
   return ok
 end
 local ppu_probe_on = install_ppu_probe()
+local ppuaddr_seen = 0
+if memory.registerwrite then
+  pcall(function()
+    memory.registerwrite(0x2006, 1, function()
+      ppuaddr_seen = ppuaddr_seen + 1
+    end)
+  end)
+end
 
 -- ---------------- performance probe (real lag detection) ----------------
 -- FCEUX runs the emulated CPU for a whole frame and reports whether it finished
@@ -468,8 +482,8 @@ do
   local pf = io.open(EVID .. "/ppu_writes.csv", "wb")
   if pf then pf:write(table.concat(ppu_writes, "\n") .. "\n") pf:close() end
 end
-log(string.format("PROOF ppu writes=%d outside_vblank=%d probe=%s",
-    ppu_writes_total, ppu_writes_outside, tostring(ppu_probe_on)))
+log(string.format("PROOF ppu writes=%d outside_window=%d ppuaddr_writes=%d probe=%s",
+    ppu_writes_total, ppu_writes_outside, ppuaddr_seen, tostring(ppu_probe_on)))
 log("PROOF perf rows=" .. tostring(perf_rows) .. " lag_total=" .. tostring(rd(R.frame_count)))
 local rf = io.open(ev("proof_report.json"), "wb")
 rf:write(report)

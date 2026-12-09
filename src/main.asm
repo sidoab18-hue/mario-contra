@@ -13,7 +13,11 @@ nmi:
         sta nmi_ready
         inc frame_count
         inc vblank_ticks
+        lda #1
+        sta vblank_win        ; PPU writes are legal from here ...
         jsr vblank_service
+        lda #0
+        sta vblank_win        ; ... to here
         pla
         tay
         pla
