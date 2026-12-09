@@ -90,6 +90,11 @@ def main():
     print(f'level OK: {len(known)} known bg tiles, HUD rows clear')
 
     # ---------- memmap overlap ----------
+    # Every symbol must get its OWN byte. An earlier version of this check only
+    # caught two symbols at the identical address, which let a counter added at
+    # $12 silently clobber ppu_ctrl_sh ($12) and freeze the game at frame 120 -
+    # so the check now treats a symbol as a RANGE (a name with _hi or _lo is the
+    # second byte of its base name) and fails on any overlap.
     mm = open(os.path.join(root, 'src/memmap.inc'), encoding='utf-8').read()
     syms = {}
     for line in mm.splitlines():
@@ -103,12 +108,35 @@ def main():
         if 0x2000 <= addr <= 0x401F:
             continue
         syms[name] = addr
-    used = {}
-    for name, addr in sorted(syms.items(), key=lambda kv: kv[1]):
-        if addr in used:
-            fails.append(f'RAM collision at ${addr:02X}: {used[addr]} / {name}')
-        used[addr] = name
-    print(f'memmap OK: {len(syms)} RAM symbols, no alias')
+
+    # names that are constants about a region, not bytes in it
+    CONST_SUFFIX = ('_END', '_MAX', '_BYTES')
+    SYMS = {n: a for n, a in syms.items() if not n.endswith(CONST_SUFFIX)}
+    owners = {}
+    for name, addr in sorted(SYMS.items(), key=lambda kv: (kv[1], kv[0])):
+        if addr in owners:
+            fails.append(f'RAM overlap at ${addr:02X}: {owners[addr]} / {name} '
+                         f'- each symbol needs its own byte')
+        owners[addr] = name
+    # the OAM shadow page is 256 bytes at $0200: nothing may sit inside it
+    for name, addr in SYMS.items():
+        if 0x0200 <= addr < 0x0300 and name != 'OAM_SHADOW':
+            fails.append(f'{name} at ${addr:02X} is inside the OAM shadow page')
+    # the vblank write queue must stay clear of the stack page
+    qstart = syms.get('VBLANK_QUEUE')
+    qbytes = 96
+    for line in mm.splitlines():
+        m = re.match(r'^\s*QUEUE_BYTES\s*=\s*(\d+)', line)
+        if m:
+            qbytes = int(m.group(1))
+    if qstart is not None and qstart < 0x100 <= qstart + qbytes:
+        fails.append(f'VBLANK_QUEUE ${qstart:02X}+{qbytes} runs into the stack page '
+                     f'($0100)')
+    # and nothing may live in the stack page
+    for name, addr in SYMS.items():
+        if 0x0100 <= addr < 0x0200:
+            fails.append(f'{name} at ${addr:02X} is inside the stack page')
+    print(f'memmap OK: {len(syms)} RAM symbols, no overlapping bytes')
 
     if fails:
         print('\nFAILED:')

@@ -119,6 +119,41 @@ local function settle()
 end
 settle()
 
+-- ---------------- PPU write-window audit ----------------
+-- The brief requires HUD/nametable/palette writes to happen during vblank. We
+-- prove it instead of asserting it: every PPUDATA ($2007) write is timestamped
+-- by sampling the PPU status at that moment. Reading $2002 right after a write
+-- clears the vblank flag, so the flag is read BEFORE the hooked write stores.
+-- When rendering is on, a write that lands outside vblank corrupts the nametable
+-- and shows up as a shifted/scrolled screen - exactly the artefact we must never
+-- ship.
+local ppu_writes = {"frame,vblank,rendering,addr_hi"}
+local ppu_writes_total = 0
+local ppu_writes_outside = 0
+
+local function install_ppu_probe()
+  if not memory.registerwrite then return end
+  local ok = pcall(function()
+    memory.registerwrite(0x2007, function()
+      if not ppu_writes then return end
+      local st = memory.readbyte(0x2002)
+      local masking = memory.readbyte(0x2001)
+      local vblank = (st & 0x80) ~= 0 and 1 or 0
+      local rendering = (masking & 0x18) ~= 0 and 1 or 0
+      ppu_writes_total = ppu_writes_total + 1
+      if vblank == 0 and rendering == 1 then
+        ppu_writes_outside = ppu_writes_outside + 1
+      end
+      if ppu_writes_total <= 2000 then
+        ppu_writes[#ppu_writes + 1] = string.format("%d,%d,%d,%d",
+          frames(), vblank, rendering, rd(R.ppu_hi))
+      end
+    end)
+  end)
+  return ok
+end
+local ppu_probe_on = install_ppu_probe()
+
 -- ---------------- performance probe (real lag detection) ----------------
 -- FCEUX runs the emulated CPU for a whole frame and reports whether it finished
 -- inside the vblank budget: emu.lagged() is the console's own "this frame
@@ -413,6 +448,8 @@ local report = string.format([[
  "oam_max_sprites_per_scanline": %d,
  "apu_writes_logged": %d,
  "lag_frames": %d,
+ "ppu_writes": %d,
+ "ppu_writes_outside_vblank": %d,
  "perf_rows": %d,
  "dummy_hp_remaining": [%d, %d, %d],
  "final_weapon": %d,
@@ -422,11 +459,17 @@ local report = string.format([[
 }
 ]], total, rd(R.frame_count), frames_written, switches, shots[1], shots[2], shots[3],
    rd(R.shots_total), rd(R.hits_total), #hud_events, #hud_cols, rd(R.dry_clicks), max_line_all, #apu_lines - 1,
-   (lag_prev or 0), perf_rows,
+   (lag_prev or 0), perf_rows, ppu_writes_total, ppu_writes_outside,
    rd(R.TG_HP), rd(R.TG_HP + 1), rd(R.TG_HP + 2), rd(R.cur_weapon),
    rd(R.wpn_ammo_pump), rd(R.wpn_ammo_ak), rd(R.wpn_ammo_smg),
    table.concat(events, ","), table.concat(ph, ", "))
 write_perf()
+do
+  local pf = io.open(EVID .. "/ppu_writes.csv", "wb")
+  if pf then pf:write(table.concat(ppu_writes, "\n") .. "\n") pf:close() end
+end
+log(string.format("PROOF ppu writes=%d outside_vblank=%d probe=%s",
+    ppu_writes_total, ppu_writes_outside, tostring(ppu_probe_on)))
 log("PROOF perf rows=" .. tostring(perf_rows) .. " lag_total=" .. tostring(rd(R.frame_count)))
 local rf = io.open(ev("proof_report.json"), "wb")
 rf:write(report)

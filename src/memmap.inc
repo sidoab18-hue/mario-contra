@@ -34,9 +34,6 @@ FLAG_JUMPH  = %00000100
 
 ; ---- zero page ----
 frame_count   = $10
-loop_passes   = $12           ; 16-bit main-loop pass counter (work done)
-loop_passes_hi = $14
-vblank_ticks  = $13           ; NMI ticks since reset (frames rendered)
 nmi_ready     = $11
 ppu_ctrl_sh   = $12
 scroll_x      = $13
@@ -47,8 +44,8 @@ tmp0          = $17
 tmp1          = $18
 tmp2          = $19
 tmp3          = $1A
-tmp4          = $ED
-tmp5          = $EE
+tmp4          = $F3           ; (was $ED/$EE - inside the stack page)
+tmp5          = $F6
 ppu_lo        = $1B
 ppu_hi        = $1C
 wrk_lo        = $1D
@@ -58,6 +55,12 @@ line_mark     = $F8           ; scratch: scanline currently being counted
 line_count    = $F9           ; scratch: sprites seen on that scanline
 level_idx     = $FA           ; scratch: level upload cursor (0..959)
 level_pages   = $FB           ; scratch: level upload page counter
+
+; ---- performance counters (free zero-page bytes; see validate_data.py, which
+;      now fails the build if any symbol here overlaps another one) ----
+loop_passes    = $FC          ; 16-bit: main-loop passes completed (work done)
+loop_passes_hi = $FD
+vblank_ticks   = $FE          ; NMI ticks since reset (frames rendered)
 
 ; ---- player (16-bit 8.8 fixed point world position) ----
 p_x_lo        = $20
@@ -112,12 +115,15 @@ TG_ALIVE      = $AD           ; 3 bytes
 TG_INDEX      = $F4           ; scratch: dummy under test
 
 ; ---- PPU write queue (written during vblank only) ----
-VBLANK_QUEUE  = $B0           ; 96 bytes: 32 entries * [hi, lo, tile]
+; 32 entries * [hi, lo, tile] = 96 bytes. It lives at $0300, directly above the
+; OAM shadow page: at $B0 it ran straight through the stack page at $0100 and
+; collided with tmp4/tmp5. validate_data.py now proves the placement.
+VBLANK_QUEUE  = $0300
 QUEUE_BYTES   = 96
 hud_qidx      = $F0           ; queue write cursor
 hud_col       = $F1           ; HUD column cursor
 hud_dirty     = $F2           ; 1 = weapon line needs a redraw
-VBLANK_QUEUE_END = $110       ; $B0 + 96 (ends before the OAM page at $200)
+VBLANK_QUEUE_END = $0360       ; one past the last queue byte
 
 
 ; ---- OAM shadow page (standard, DMA'd every frame) ----
