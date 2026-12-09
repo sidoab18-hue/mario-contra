@@ -494,7 +494,9 @@ local report = table.concat({
       ', "smg": ' .. jnum(shots[3]) .. '},',
   ' "total_shots_counter": ' .. jnum(rd(R.shots_total)) .. ',',
   ' "hits": ' .. jnum(rd(R.hits_total)) .. ',',
-  ' "hud_redraw_requests": ' .. jnum(#hud_events) .. ',',
+  -- hud_dirty is cleared inside the frame that sets it, so an edge count here is
+  -- not a redraw count; hud_queue_peak_bytes is the real HUD activity measure.
+  ' "hud_dirty_edges_observed": ' .. jnum(#hud_events) .. ',',
   ' "hud_columns_covered": ' .. jnum(#hud_cols) .. ',',
   ' "hud_queue_peak_bytes": ' .. jnum(hud_queue_peak) .. ',',
   ' "dry_clicks": ' .. jnum(rd(R.dry_clicks)) .. ',',
