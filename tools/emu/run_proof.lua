@@ -134,12 +134,12 @@ local ppu_writes_outside = 0
 local function install_ppu_probe()
   if not memory.registerwrite then return end
   local ok = pcall(function()
-    memory.registerwrite(0x2007, function()
+    memory.registerwrite(0x2007, 1, function()
       if not ppu_writes then return end
       local st = memory.readbyte(0x2002)
       local masking = memory.readbyte(0x2001)
-      local vblank = (st & 0x80) ~= 0 and 1 or 0
-      local rendering = (masking & 0x18) ~= 0 and 1 or 0
+      local vblank = (st >= 128) and 1 or 0            -- bit 7 of $2002
+      local rendering = (math.floor(masking / 8) % 4) ~= 0 and 1 or 0  -- bits 3-4
       ppu_writes_total = ppu_writes_total + 1
       if vblank == 0 and rendering == 1 then
         ppu_writes_outside = ppu_writes_outside + 1
