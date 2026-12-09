@@ -471,36 +471,42 @@ write_lines(ev("oam_audit.csv"), audit)
 write_apu()
 write_lines(ev("timeline.csv"), timeline)
 
-local report = string.format([[
-{
- "frames": %d,
- "final_frame_count": %d,
- "frames_png": %d,
- "weapon_switches": %d,
- "shots": {"pump": %d, "ak": %d, "smg": %d},
- "total_shots_counter": %d,
- "hits": %d,
- "hud_redraw_requests": %d,
- "hud_columns_covered": %d,
- "dry_clicks": %d,
- "oam_max_sprites_per_scanline": %d,
- "apu_writes_logged": %d,
- "lag_frames": %d,
- "ppu_writes": %d,
- "ppu_writes_outside_vblank": %d,
- "perf_rows": %d,
- "dummy_hp_remaining": [%d, %d, %d],
- "final_weapon": %d,
- "final_ammo": [%d, %d, %d],
- "events": [%s],
- "phases": {%s}
-}
-]], total, acks, frames_written, switches, shots[1], shots[2], shots[3],
-   rd(R.shots_total), rd(R.hits_total), #hud_events, #hud_cols, rd(R.dry_clicks), max_line_all, #apu_lines - 1,
-   (lag_prev or 0), perf_rows, ppu_writes_total, ppu_writes_outside,
-   rd(R.TG_HP), rd(R.TG_HP + 1), rd(R.TG_HP + 2), rd(R.cur_weapon),
-   rd(R.wpn_ammo_pump), rd(R.wpn_ammo_ak), rd(R.wpn_ammo_smg),
-   table.concat(events, ","), table.concat(ph, ", "))
+-- The report is assembled key by key. The previous version was one long
+-- positional string.format and its arguments had drifted out of order, so the
+-- JSON claimed "hud_redraw_requests: 0" while the PPU evidence showed 22 HUD
+-- frames, and "ppu_writes" carried the lag count. Named fields cannot drift.
+local function jnum(v) return string.format('%d', v) end
+local function jarr(t) return '[' .. table.concat(t, ', ') .. ']' end
+local report = table.concat({
+  '{',
+  ' "frames": ' .. jnum(total) .. ',',
+  ' "final_frame_count": ' .. jnum(acks) .. ',',
+  ' "frames_png": ' .. jnum(frames_written) .. ',',
+  ' "weapon_switches": ' .. jnum(switches) .. ',',
+  ' "shots": {"pump": ' .. jnum(shots[1]) .. ', "ak": ' .. jnum(shots[2]) ..
+      ', "smg": ' .. jnum(shots[3]) .. '},',
+  ' "total_shots_counter": ' .. jnum(rd(R.shots_total)) .. ',',
+  ' "hits": ' .. jnum(rd(R.hits_total)) .. ',',
+  ' "hud_redraw_requests": ' .. jnum(#hud_events) .. ',',
+  ' "hud_columns_covered": ' .. jnum(#hud_cols) .. ',',
+  ' "dry_clicks": ' .. jnum(rd(R.dry_clicks)) .. ',',
+  ' "oam_max_sprites_per_scanline": ' .. jnum(max_line_all) .. ',',
+  ' "apu_writes_logged": ' .. jnum(#apu_lines - 1) .. ',',
+  ' "lag_frames": ' .. jnum(lag_prev or 0) .. ',',
+  ' "perf_rows": ' .. jnum(perf_rows) .. ',',
+  ' "ppu_writes": ' .. jnum(ppu_writes_total) .. ',',
+  ' "ppu_writes_outside_vblank": ' .. jnum(ppu_writes_outside) .. ',',
+  ' "ppuaddr_writes": ' .. jnum(ppuaddr_seen) .. ',',
+  ' "dummy_hp_remaining": ' .. jarr({jnum(rd(R.TG_HP)), jnum(rd(R.TG_HP + 1)),
+                                     jnum(rd(R.TG_HP + 2))}) .. ',',
+  ' "final_weapon": ' .. jnum(rd(R.cur_weapon)) .. ',',
+  ' "final_ammo": ' .. jarr({jnum(rd(R.wpn_ammo_pump)), jnum(rd(R.wpn_ammo_ak)),
+                             jnum(rd(R.wpn_ammo_smg))}) .. ',',
+  ' "events": [' .. table.concat(events, ', ') .. '],',
+  ' "phases": {' .. table.concat(ph, ', ') .. '}',
+  '}',
+}, '\n') .. '\n'
+
 write_perf()
 do
   local pf = io.open(EVID .. "/ppu_writes.csv", "wb")
