@@ -34,6 +34,9 @@ FLAG_JUMPH  = %00000100
 
 ; ---- zero page ----
 frame_count   = $10
+loop_passes   = $12           ; 16-bit main-loop pass counter (work done)
+loop_passes_hi = $14
+vblank_ticks  = $13           ; NMI ticks since reset (frames rendered)
 nmi_ready     = $11
 ppu_ctrl_sh   = $12
 scroll_x      = $13

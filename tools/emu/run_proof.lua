@@ -125,7 +125,7 @@ settle()
 -- missed its deadline" signal, and emu.lagcount() is the running total. A real
 -- FPS metric for a frame-locked NES game is therefore: how many frames slipped
 -- (hitching) and how much work the game actually did per frame.
-local perf = {"frame,weapon,phase,lagged,lag_total,dropped,budget_ms,frame_ms,cycles_per_frame"}
+local perf = {"frame,weapon,phase,lagged,lag_total,dropped,budget_ms,frame_ms,loop_passes,vblank_ticks"}
 local perf_rows = 0
 local perf_budget_ms = 1000.0 / 60.0988
 local lag_prev = nil
@@ -144,9 +144,16 @@ local function probe_perf(f, weapon, phase_name)
   local dropped = 0
   if lag_prev and lag_total > lag_prev then dropped = lag_total - lag_prev end
   lag_prev = lag_total
-  perf[#perf + 1] = string.format("%d,%d,%s,%d,%d,%d,%.3f,%.3f,%d",
+  -- Real work per rendered frame: the game's own main-loop pass counter against
+  -- its NMI tick counter. A frame-locked game keeps the ratio at exactly 1.0; a
+  -- ratio below 1 means the loop lost time (slowdown), above 1 means it is
+  -- idling at the vblank wait. Both counters are incremented by the ROM itself,
+  -- so nothing here is estimated.
+  local passes = rd(R.loop_passes) + 256 * rd(R.loop_passes_hi)
+  local ticks = rd(R.vblank_ticks)
+  perf[#perf + 1] = string.format("%d,%d,%s,%d,%d,%d,%.3f,%.3f,%d,%d",
     f, weapon, phase_name, lag_now, lag_total, dropped, perf_budget_ms,
-    perf_budget_ms, 29780)
+    perf_budget_ms, passes, ticks)
   perf_rows = perf_rows + 1
 end
 

@@ -48,5 +48,5 @@
 ; ---- iNES header (asm6f emits it first, whatever its position here) ----
         .inesprg 2        ; NROM-256: 32 KiB PRG, matching the reference geometry
         .ineschr 1
-        .inesmir 0
+        .inesmir 1        ; vertical mirroring, same as the reference cartridge
         .inesmap 0

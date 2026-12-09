@@ -12,6 +12,7 @@ nmi:
         lda #1
         sta nmi_ready
         inc frame_count
+        inc vblank_ticks
         jsr vblank_service
         pla
         tay
@@ -69,6 +70,10 @@ read_pad:
 
 ; ------------------------------------------------------------
 main_loop:
+        inc loop_passes
+        bne .lp_done
+        inc loop_passes_hi
+.lp_done:
         jsr wait_frame
         jsr read_pad
         jsr player_tick
