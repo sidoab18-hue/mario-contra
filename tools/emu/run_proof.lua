@@ -176,6 +176,24 @@ end
 -- (hitching) and how much work the game actually did per frame.
 local perf = {"frame,weapon,phase,lagged,lag_total,dropped,budget_ms,frame_ms,loop_passes,vblank_ticks"}
 local perf_rows = 0
+
+-- Frames the console acknowledged: every NMI tick is a rendered frame. The
+-- report used to pair a 301-row CSV count with the 8-bit frame_count register,
+-- which is how "540 frames, final_frame_count 23" ended up in the JSON.
+local acks = 0
+
+-- The ROM counters are 8-bit (loop_passes has a 16-bit overflow byte), so they
+-- wrap every 256 frames. Comparing raw snapshots across a 300-frame session
+-- produced a nonsense work/frame of 0.0. Unwrap them into monotonic totals.
+local unwrap = {passes = nil, ticks = nil, passes_total = 0, ticks_total = 0}
+local function unwrapped(key, raw, width)
+  local prev = unwrap[key]
+  if prev == nil then unwrap[key] = raw return unwrap[key + '_total'] end
+  local step = (raw - prev) % width
+  unwrap[key + '_total'] = unwrap[key + '_total'] + step
+  unwrap[key] = raw
+  return unwrap[key + '_total']
+end
 local perf_budget_ms = 1000.0 / 60.0988
 local lag_prev = nil
 
@@ -198,8 +216,10 @@ local function probe_perf(f, weapon, phase_name)
   -- ratio below 1 means the loop lost time (slowdown), above 1 means it is
   -- idling at the vblank wait. Both counters are incremented by the ROM itself,
   -- so nothing here is estimated.
-  local passes = rd(R.loop_passes) + 256 * rd(R.loop_passes_hi)
-  local ticks = rd(R.vblank_ticks)
+  local passes_raw = rd(R.loop_passes) + 256 * rd(R.loop_passes_hi)
+  local ticks_raw = rd(R.vblank_ticks)
+  local passes = unwrapped('passes', passes_raw, 65536)
+  local ticks = unwrapped('ticks', ticks_raw, 256)
   perf[#perf + 1] = string.format("%d,%d,%s,%d,%d,%d,%.3f,%.3f,%d,%d",
     f, weapon, phase_name, lag_now, lag_total, dropped, perf_budget_ms,
     perf_budget_ms, passes, ticks)
@@ -423,6 +443,7 @@ while frames() < total do
     frame_phase = phase
   end
   probe_perf(f, rd(R.cur_weapon), frame_phase)
+  acks = acks + 1
   -- every frame: a video cut from every 3rd frame played 3x too fast
   do
     local name = string.format(ev("frames/frame_%04d.png"), f)
@@ -471,7 +492,7 @@ local report = string.format([[
  "events": [%s],
  "phases": {%s}
 }
-]], total, rd(R.frame_count), frames_written, switches, shots[1], shots[2], shots[3],
+]], total, acks, frames_written, switches, shots[1], shots[2], shots[3],
    rd(R.shots_total), rd(R.hits_total), #hud_events, #hud_cols, rd(R.dry_clicks), max_line_all, #apu_lines - 1,
    (lag_prev or 0), perf_rows, ppu_writes_total, ppu_writes_outside,
    rd(R.TG_HP), rd(R.TG_HP + 1), rd(R.TG_HP + 2), rd(R.cur_weapon),

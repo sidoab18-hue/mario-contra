@@ -112,12 +112,23 @@ def main():
     # names that are constants about a region, not bytes in it
     CONST_SUFFIX = ('_END', '_MAX', '_BYTES')
     SYMS = {n: a for n, a in syms.items() if not n.endswith(CONST_SUFFIX)}
+    # 16-bit pointers: the code uses "lda (nt_ptr),y" and "sta nt_ptr+1", so the
+    # symbol silently owns two bytes. The old exact-address check could not see
+    # that, which is how a 2-byte pointer ended up overlapping another symbol.
+    PTR_BYTES = {'nt_ptr': 2, 'wrk_one': 2}
+    # <name>_hi is the documented high half of a 16-bit pointer, not a separate byte
+    HALF_OF = {'nt_ptr_hi': 'nt_ptr'}
     owners = {}
     for name, addr in sorted(SYMS.items(), key=lambda kv: (kv[1], kv[0])):
-        if addr in owners:
-            fails.append(f'RAM overlap at ${addr:02X}: {owners[addr]} / {name} '
-                         f'- each symbol needs its own byte')
-        owners[addr] = name
+        if name in HALF_OF and SYMS.get(HALF_OF[name]) is not None:
+            if addr != SYMS[HALF_OF[name]] + 1:
+                fails.append(f'{name} at ${addr:02X} is not the high byte of '
+                             f'{HALF_OF[name]} (${SYMS[HALF_OF[name]]:02X})')
+            continue
+        for b in range(addr, addr + PTR_BYTES.get(name, 1)):
+            if b in owners:
+                fails.append(f'RAM overlap at ${b:02X}: {owners[b]} / {name}')
+            owners[b] = name
     # the OAM shadow page is 256 bytes at $0200: nothing may sit inside it
     for name, addr in SYMS.items():
         if 0x0200 <= addr < 0x0300 and name != 'OAM_SHADOW':

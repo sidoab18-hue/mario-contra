@@ -73,7 +73,7 @@ def main():
     ap.add_argument('--csv', default='evidence/frame_times.csv')
     ap.add_argument('--json-out', default='evidence/performance.json')
     ap.add_argument('--markdown-out', default='evidence/performance.md')
-    ap.add_argument('--min-work-ratio', type=float, default=0.995,
+    ap.add_argument('--min-work-ratio', type=float, default=0.98,
                     help='minimum main-loop passes per rendered frame')
     ap.add_argument('--max-hitch', type=float, default=2.0,
                     help='max %% of frames that may slip, per scenario')

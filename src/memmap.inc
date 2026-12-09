@@ -44,17 +44,18 @@ tmp0          = $17
 tmp1          = $18
 tmp2          = $19
 tmp3          = $1A
-tmp4          = $F3           ; (was $ED/$EE - inside the stack page)
-tmp5          = $F6
+tmp4          = $ED           ; legal again: the vblank queue moved to $0300
+tmp5          = $EE
 ppu_lo        = $1B
 ppu_hi        = $1C
 wrk_lo        = $1D
 wrk_hi        = $1E
-nt_ptr        = $F5           ; 2 bytes: nametable read pointer (collision)
-line_mark     = $F8           ; scratch: scanline currently being counted
-line_count    = $F9           ; scratch: sprites seen on that scanline
-level_idx     = $FA           ; scratch: level upload cursor (0..959)
-level_pages   = $FB           ; scratch: level upload page counter
+nt_ptr        = $E6           ; 16-bit pointer (nt_ptr+1 is its high byte):
+nt_ptr_hi     = $E7           ; two consecutive free bytes, proven by validate_data.py
+line_mark     = $E9           ; scratch (moved off $F8 to free a pair for nt_ptr)
+line_count    = $EA           ; scratch: sprites seen on that scanline
+level_idx     = $EB           ; scratch: level upload cursor (0..959)
+level_pages   = $EC           ; scratch: level upload page counter
 
 ; ---- performance counters (free zero-page bytes; see validate_data.py, which
 ;      now fails the build if any symbol here overlaps another one) ----
