@@ -238,9 +238,15 @@ end
 
 -- ---------------- OAM / sprite audit ----------------
 -- HUD telemetry: is the weapon line actually being redrawn?
+-- HUD writes are queued by the ROM into VBLANK_QUEUE and drained by
+-- vblank_service, so hud_dirty is transient: an edge check on it reported 0
+-- redraws while the PPU evidence clearly showed 22 frames of HUD writes. What is
+-- measurable from the ROM side is the queue itself: how many entries it accepted
+-- (hud_qidx) and which HUD columns were touched (hud_col).
 local hud_events = {}
 local hud_cols = {}
 local hud_was = 0
+local hud_queue_peak = 0
 local audit = {"frame,sprites,max_per_scanline,worst_scanline,stuck,"
   .. "body_tl,body_br,body_x,body_y,weapon,ammo,shots,active_bullets,mario_ground"}
 local max_line_all = 0
@@ -417,10 +423,11 @@ while frames() < total do
 
   -- HUD liveness: hud_dirty rising edges and the column cursor prove that the
   -- weapon line is actually being rewritten frame by frame.
-  local hd, hcol = rd(R.hud_dirty), rd(R.hud_col)
+  local hd, hcol, qidx = rd(R.hud_dirty), rd(R.hud_col), rd(R.hud_qidx)
   if hd == 1 and hud_was ~= 1 then hud_events[#hud_events + 1] = f end
   hud_was = hd
-  hud_cols[#hud_cols + 1] = hcol
+  if qidx > hud_queue_peak then hud_queue_peak = qidx end
+  if hcol ~= 0 then hud_cols[#hud_cols + 1] = hcol end
 
   local w = rd(R.cur_weapon)
   if w ~= prev_w then
@@ -489,6 +496,7 @@ local report = table.concat({
   ' "hits": ' .. jnum(rd(R.hits_total)) .. ',',
   ' "hud_redraw_requests": ' .. jnum(#hud_events) .. ',',
   ' "hud_columns_covered": ' .. jnum(#hud_cols) .. ',',
+  ' "hud_queue_peak_bytes": ' .. jnum(hud_queue_peak) .. ',',
   ' "dry_clicks": ' .. jnum(rd(R.dry_clicks)) .. ',',
   ' "oam_max_sprites_per_scanline": ' .. jnum(max_line_all) .. ',',
   ' "apu_writes_logged": ' .. jnum(#apu_lines - 1) .. ',',
