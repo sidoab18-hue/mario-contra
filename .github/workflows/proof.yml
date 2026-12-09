@@ -55,8 +55,9 @@ jobs:
         timeout-minutes: 5
         run: |
           mkdir -p apu_probe/frames
-          MC_APU_DUMP=1 MC_MEMMAP="$PWD/build/memmap.lua" MC_EVIDENCE="$PWD/apu_probe" \
-            timeout 120 xvfb-run -a fceux --loadlua "$PWD/tools/emu/run_proof.lua" \
+          MC_APU_DUMP=1 MC_APU_FRAMES=560 MC_MEMMAP="$PWD/build/memmap.lua" \
+          MC_EVIDENCE="$PWD/apu_probe" \
+            timeout 240 xvfb-run -a fceux --loadlua "$PWD/tools/emu/run_proof.lua" \
             "$PWD/build/mario-contra.nes" > apu_dump.log 2>&1
           echo "dump lines: $(wc -l < apu_probe/apu_trace.csv 2>/dev/null || echo 0)"
           sort -t, -k2 -u apu_probe/apu_trace.csv 2>/dev/null | head -20
@@ -64,34 +65,21 @@ jobs:
 
       - name: synthesise APU audio from the real register trace
         run: |
+          # prefer the full-length dump (560 frames, covers every shot); the
+          # in-session trace stops before the first trigger and would give the
+          # video a silent soundtrack
+          if [ -s apu_probe/apu_trace.csv ]; then
+            echo "using the full-length APU dump"
+            cp apu_probe/apu_trace.csv evidence/apu_trace.csv
+          fi
           python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv \
             --wav evidence/audio/apu_full.wav --segments evidence/audio/segments
           python3 tools/emu/clip_audio.py --report evidence/proof_report.json \
             --wav evidence/audio/apu_full.wav --out evidence/audio
           ls -l evidence/audio
-      - name: build video (MP4 30fps from the PNG frames)
-        run: |
-          set -e
-          mkdir -p evidence/video
-          n=$(ls evidence/frames/frame_*.png | wc -l)
-          echo "source frames: $n"
-          test "$n" -gt 30
-          # every 3rd emulator frame is captured -> 20.03 fps of capture,
-          # played back at 30 fps for a smooth 1.5x-rate proof clip
-          ffmpeg -y -hide_banner -loglevel error -framerate 30 \
-            -pattern_type glob -i 'evidence/frames/frame_*.png' \
-            -c:v libx264 -pix_fmt yuv420p -crf 18 -movflags +faststart \
-            evidence/video/gameplay.mp4
-          ffmpeg -y -hide_banner -loglevel error -framerate 30 \
-            -pattern_type glob -i 'evidence/frames/frame_*.png' \
-            -i evidence/audio/apu_full.wav -shortest \
-            -c:v libx264 -pix_fmt yuv420p -crf 18 -c:a aac -b:a 128k \
-            -movflags +faststart evidence/video/gameplay_with_apu.mp4
-          ffmpeg -y -hide_banner -loglevel error -i evidence/video/gameplay.mp4 \
-            -vf "fps=15,scale=512:-1:flags=neighbor" -loop 0 evidence/video/gameplay.gif
-          ffprobe -v error -show_entries stream=width,height,nb_frames,r_frame_rate \
-            -of default=nw=1 evidence/video/gameplay.mp4
-          ls -l evidence/video
+      - name: build video (60 fps, one video frame per console frame)
+        run: python3 tools/checks/build_video.py --frames evidence/frames \
+               --audio evidence/audio/apu_full.wav --out evidence/video
       - name: name the proof screenshots (weapon states, HUD, motion)
         run: python3 tools/checks/name_frames.py
       - name: audit report (OAM budget / sprite stability / weapon stats)

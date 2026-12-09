@@ -59,8 +59,10 @@ end
 
 -- ---------------- APU dump mode (diagnostic) ----------------
 if os.getenv("MC_APU_DUMP") == "1" then
-  local n = 0
-  while emu.framecount() < 240 do emu.frameadvance() end
+  -- the whole scripted session: firing starts around frame 230, so a 240-frame
+  -- dump would hand the video a (mostly) silent soundtrack
+  local budget = tonumber(os.getenv("MC_APU_FRAMES") or "560")
+  while emu.framecount() < budget do emu.frameadvance() end
   write_apu()
   log("PROOF dump trace lines=" .. tostring(#apu_lines - 1))
   if LOGF then LOGF:close() end
@@ -317,12 +319,13 @@ while frames() < total do
     local w = rd(R.cur_weapon)
     if burning then set_phase("fire_" .. w) else set_phase("weapon_" .. w) end
   end
-  if f % 3 == 0 then
+  -- every frame: a video cut from every 3rd frame played 3x too fast
+  do
     local name = string.format(ev("frames/frame_%04d.png"), f)
     local ok = pcall(function() gui.savescreenshotas(name) end)
     if ok then frames_written = frames_written + 1 end
   end
-  if f % 30 == 0 then
+  if f % 60 == 0 then
     log(string.format("PROOF f=%d weapon=%d ammo=%d/%d/%d shots=%d hits=%d sprites_max=%d",
       f, w, ammo[1], ammo[2], ammo[3], rd(R.shots_total), rd(R.hits_total), max_line_all))
   end
