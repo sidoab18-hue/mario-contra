@@ -111,6 +111,10 @@ end
 settle()
 
 -- ---------------- OAM / sprite audit ----------------
+-- HUD telemetry: is the weapon line actually being redrawn?
+local hud_events = {}
+local hud_cols = {}
+local hud_was = 0
 local audit = {"frame,sprites,max_per_scanline,worst_scanline,stuck,"
   .. "body_tl,body_br,body_x,body_y,weapon,ammo,shots,active_bullets,mario_ground"}
 local max_line_all = 0
@@ -285,6 +289,13 @@ while frames() < total do
   emu.frameadvance()
   audit_frame()
 
+  -- HUD liveness: hud_dirty rising edges and the column cursor prove that the
+  -- weapon line is actually being rewritten frame by frame.
+  local hd, hcol = rd(R.hud_dirty), rd(R.hud_col)
+  if hd == 1 and hud_was ~= 1 then hud_events[#hud_events + 1] = f end
+  hud_was = hd
+  hud_cols[#hud_cols + 1] = hcol
+
   local w = rd(R.cur_weapon)
   if w ~= prev_w then
     switches = switches + 1
@@ -338,6 +349,8 @@ local report = string.format([[
  "shots": {"pump": %d, "ak": %d, "smg": %d},
  "total_shots_counter": %d,
  "hits": %d,
+ "hud_redraw_requests": %d,
+ "hud_columns_covered": %d,
  "dry_clicks": %d,
  "oam_max_sprites_per_scanline": %d,
  "apu_writes_logged": %d,
@@ -348,7 +361,7 @@ local report = string.format([[
  "phases": {%s}
 }
 ]], total, rd(R.frame_count), frames_written, switches, shots[1], shots[2], shots[3],
-   rd(R.shots_total), rd(R.hits_total), rd(R.dry_clicks), max_line_all, #apu_lines - 1,
+   rd(R.shots_total), rd(R.hits_total), #hud_events, #hud_cols, rd(R.dry_clicks), max_line_all, #apu_lines - 1,
    rd(R.TG_HP), rd(R.TG_HP + 1), rd(R.TG_HP + 2), rd(R.cur_weapon),
    rd(R.wpn_ammo_pump), rd(R.wpn_ammo_ak), rd(R.wpn_ammo_smg),
    table.concat(events, ","), table.concat(ph, ", "))

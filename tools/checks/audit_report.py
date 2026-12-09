@@ -83,6 +83,21 @@ def main():
                   f"signed vy seen {sorted(vy_signed)}")
     md.append(f"- APU register writes captured: **{apu}** (audio synthesised from this trace)")
     md.append('')
+    hud_reqs = rep.get('hud_redraw_requests', 0)
+    md.append(f"- HUD redraw requests: **{hud_reqs}**, columns covered: {rep.get('hud_columns_covered', 0)}")
+    if hud_reqs and hud_reqs < 3:
+        SEVERITY.append(f'the HUD was only redrawn {hud_reqs} times: the weapon line is not following the player')
+    # HUD liveness: the ammo counter must fall, otherwise the weapon line is
+    # being drawn once at boot and never refreshed (SHOT 040 forever).
+    if timeline:
+        ammo_series = [int(r['ammo']) for r in timeline]
+        md.append(f"- ammo counter went {ammo_series[0]} -> {ammo_series[-1]} "
+                  f"(min {min(ammo_series)}); {len(set(ammo_series))} distinct values")
+        weapons_in_timeline = sorted({int(r['weapon']) for r in timeline})
+        md.append(f"- weapons equipped during the session: {weapons_in_timeline}")
+        if min(ammo_series) == ammo_series[0]:
+            SEVERITY.append('the ammo counter never changed: the HUD is not being refreshed')
+    md.append('')
     shots_md = os.path.join(EV, 'shots', 'index.md')
     if os.path.exists(shots_md):
         md.append('## Named screenshots (evidence/shots/)')

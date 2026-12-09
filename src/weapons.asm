@@ -46,8 +46,7 @@ weapon_set_ammo:
         inx
         cpx #W_COUNT
         bne @fill
-        lda #1
-        sta hud_dirty
+        jsr hud_restart
         rts
 
 ; ------------------------------------------------------------
@@ -72,8 +71,7 @@ weapon_select:
         sta wpn_timer                ; switching never queues a shot
         sta p_anim_frame
         sta muzzle_timer
-        lda #1
-        sta hud_dirty
+        jsr hud_restart
         jsr sfx_switch
 @done:  rts
 @released:
@@ -111,6 +109,7 @@ weapon_tick:
         lda $00,x
         beq @dry
         dec $00,x
+        jsr hud_restart             ; ammo digits are part of the weapon line
         jsr fire_weapon
         rts
 @dry:   inc dry_clicks

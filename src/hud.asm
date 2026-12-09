@@ -8,12 +8,23 @@ HUD_ROW1_LO = $20            ; nametable row 1 low byte
 
 ; ------------------------------------------------------------
 hud_draw_full:
+        jsr hud_restart
+        jsr hud_separator
+        rts
+
+; ------------------------------------------------------------
+; hud_restart : request a full weapon-line redraw
+;   The column cursor MUST be rewound here. hud_weapon_line only resets the
+;   queue cursor, so after the first pass hud_col stayed at 26 and every later
+;   refresh hit "@finished" on its first frame: the HUD then showed the boot
+;   weapon (SHOT 040) forever, whatever the player selected.
+; ------------------------------------------------------------
+hud_restart:
         lda #0
-        sta hud_qidx
         sta hud_col
+        sta hud_qidx
         lda #1
         sta hud_dirty
-        jsr hud_separator
         rts
 
 ; ------------------------------------------------------------
@@ -81,6 +92,8 @@ hud_weapon_line:
         jmp @push
 @blank: jsr hud_name_tile
         bne @push
+        ; the weapon name sits at columns 4..7, so a name tile of SKY would be
+        ; blanked right after being written; everything else in the row is sky
         lda #TILE_SKY
 @push:  jsr hud_queue_tile
         ; ---- queue full? finish next frame ----
@@ -121,7 +134,7 @@ hud_name_tile:
         rts
 
 hud_shot: .db TILE_F_S, TILE_F_H, TILE_F_O, TILE_F_T
-hud_ak:   .db TILE_F_A, TILE_F_K, TILE_D4, TILE_D7
+hud_ak:   .db TILE_F_A, TILE_F_K, TILE_BG_4, TILE_BG_7   ; BG-bank digits 4 and 7
 hud_smg:  .db TILE_F_S, TILE_F_M, TILE_F_G, TILE_SKY
 
 ; ---- tile pickers ----
