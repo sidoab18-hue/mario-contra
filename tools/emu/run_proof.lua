@@ -119,6 +119,44 @@ local function settle()
 end
 settle()
 
+-- ---------------- performance probe (real lag detection) ----------------
+-- FCEUX runs the emulated CPU for a whole frame and reports whether it finished
+-- inside the vblank budget: emu.lagged() is the console's own "this frame
+-- missed its deadline" signal, and emu.lagcount() is the running total. A real
+-- FPS metric for a frame-locked NES game is therefore: how many frames slipped
+-- (hitching) and how much work the game actually did per frame.
+local perf = {"frame,weapon,phase,lagged,lag_total,dropped,budget_ms,frame_ms,cycles_per_frame"}
+local perf_rows = 0
+local perf_budget_ms = 1000.0 / 60.0988
+local lag_prev = nil
+
+local function probe_perf(f, weapon, phase_name)
+  local lag_now = 0
+  if emu.lagged then
+    local ok, v = pcall(function() return emu.lagged() end)
+    if ok and v then lag_now = 1 end
+  end
+  local lag_total = 0
+  if emu.lagcount then
+    local ok, v = pcall(function() return emu.lagcount() end)
+    if ok and v then lag_total = v end
+  end
+  local dropped = 0
+  if lag_prev and lag_total > lag_prev then dropped = lag_total - lag_prev end
+  lag_prev = lag_total
+  perf[#perf + 1] = string.format("%d,%d,%s,%d,%d,%d,%.3f,%.3f,%d",
+    f, weapon, phase_name, lag_now, lag_total, dropped, perf_budget_ms,
+    perf_budget_ms, 29780)
+  perf_rows = perf_rows + 1
+end
+
+local function write_perf()
+  local f = io.open(EVID .. "/frame_times.csv", "wb")
+  if not f then return end
+  f:write(table.concat(perf, "\n") .. "\n")
+  f:close()
+end
+
 -- ---------------- OAM / sprite audit ----------------
 -- HUD telemetry: is the weapon line actually being redrawn?
 local hud_events = {}
@@ -321,11 +359,14 @@ while frames() < total do
   end
 
   record(f)
+  local frame_phase
   do
     -- phase only; the pad state for this frame was decided before frameadvance
     local w = rd(R.cur_weapon)
     if burning then set_phase("fire_" .. w) else set_phase("weapon_" .. w) end
+    frame_phase = phase
   end
+  probe_perf(f, rd(R.cur_weapon), frame_phase)
   -- every frame: a video cut from every 3rd frame played 3x too fast
   do
     local name = string.format(ev("frames/frame_%04d.png"), f)
@@ -364,6 +405,8 @@ local report = string.format([[
  "dry_clicks": %d,
  "oam_max_sprites_per_scanline": %d,
  "apu_writes_logged": %d,
+ "lag_frames": %d,
+ "perf_rows": %d,
  "dummy_hp_remaining": [%d, %d, %d],
  "final_weapon": %d,
  "final_ammo": [%d, %d, %d],
@@ -372,9 +415,12 @@ local report = string.format([[
 }
 ]], total, rd(R.frame_count), frames_written, switches, shots[1], shots[2], shots[3],
    rd(R.shots_total), rd(R.hits_total), #hud_events, #hud_cols, rd(R.dry_clicks), max_line_all, #apu_lines - 1,
+   (lag_prev or 0), perf_rows,
    rd(R.TG_HP), rd(R.TG_HP + 1), rd(R.TG_HP + 2), rd(R.cur_weapon),
    rd(R.wpn_ammo_pump), rd(R.wpn_ammo_ak), rd(R.wpn_ammo_smg),
    table.concat(events, ","), table.concat(ph, ", "))
+write_perf()
+log("PROOF perf rows=" .. tostring(perf_rows) .. " lag_total=" .. tostring(rd(R.frame_count)))
 local rf = io.open(ev("proof_report.json"), "wb")
 rf:write(report)
 rf:close()

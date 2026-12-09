@@ -25,6 +25,22 @@ jobs:
           mkdir -p build && python3 tools/emu/memmap_lua.py src/memmap.inc > build/memmap.lua
           /opt/asm6f/asm6f -f -l main.asm build/mario-contra.nes build/labels.txt
           python3 tools/checks/check_rom.py --update
+
+      - name: fetch + verify the reference ROM (Google Drive) and check conformance
+        timeout-minutes: 6
+        continue-on-error: true
+        env:
+          REF_ROM_DRIVE_ID: ${{ vars.REF_ROM_DRIVE_ID }}
+          REF_ROM_MD5: ${{ vars.REF_ROM_MD5 }}
+        run: |
+          if [ -z "$REF_ROM_DRIVE_ID" ]; then
+            echo "::warning::REF_ROM_DRIVE_ID repository variable is not set;" \
+                 "skipping the reference conformance check"
+            exit 0
+          fi
+          python3 tools/reference/fetch_reference.py
+          python3 tools/checks/check_reference_conformance.py \
+            --reference build/reference/reference.nes --rom build/mario-contra.nes
       - name: run deterministic emulator session
         timeout-minutes: 10
         run: |
@@ -86,6 +102,8 @@ jobs:
           python3 tools/checks/build_video.py
           --frames evidence/frames --audio evidence/audio/apu_full.wav
           --out evidence/video
+      - name: performance gate (lag frames, dropped frames, 1% low)
+        run: python3 tools/checks/check_performance.py
       - name: name the proof screenshots (weapon states, HUD, motion)
         run: python3 tools/checks/name_frames.py
       - name: audit report (OAM budget / sprite stability / weapon stats)
@@ -103,6 +121,12 @@ jobs:
             evidence/oam_audit.csv
             evidence/session.log
             evidence/timeline.csv
+            evidence/frame_times.csv
+            evidence/performance.json
+            evidence/performance.md
+            evidence/reference_conformance.json
+            evidence/reference_conformance.md
+            build/reference/reference_manifest.json
             evidence/apu_trace.csv
             apu_dump.log
             apu_probe
