@@ -63,8 +63,15 @@ if os.getenv("MC_APU_DUMP") == "1" then
   -- dump would hand the video a (mostly) silent soundtrack
   local budget = tonumber(os.getenv("MC_APU_FRAMES") or "560")
   while emu.framecount() < budget do emu.frameadvance() end
+  -- the write hooks fire inside the emulated frame; one more advance lets any
+  -- write queued by the last frame land, otherwise the trace can come out empty
+  emu.frameadvance()
   write_apu()
-  log("PROOF dump trace lines=" .. tostring(#apu_lines - 1))
+  local n_lines = #apu_lines - 1
+  log("PROOF dump trace lines=" .. tostring(n_lines))
+  if n_lines == 0 then
+    log("PROOF dump produced no register writes - the write hooks never fired")
+  end
   if LOGF then LOGF:close() end
 os.exit(0)
 end

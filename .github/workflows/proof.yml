@@ -68,9 +68,13 @@ jobs:
           # prefer the full-length dump (560 frames, covers every shot); the
           # in-session trace stops before the first trigger and would give the
           # video a silent soundtrack
-          if [ -s apu_probe/apu_trace.csv ]; then
+          dump_lines=$(wc -l < apu_probe/apu_trace.csv 2>/dev/null || echo 0)
+          echo "full-length dump lines: $dump_lines"
+          if [ "$dump_lines" -gt 5 ]; then
             echo "using the full-length APU dump"
             cp apu_probe/apu_trace.csv evidence/apu_trace.csv
+          else
+            echo "::warning::the long APU dump is empty, keeping the in-session trace"
           fi
           python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv \
             --wav evidence/audio/apu_full.wav --segments evidence/audio/segments
@@ -78,8 +82,10 @@ jobs:
             --wav evidence/audio/apu_full.wav --out evidence/audio
           ls -l evidence/audio
       - name: build video (60 fps, one video frame per console frame)
-        run: python3 tools/checks/build_video.py --frames evidence/frames \
-               --audio evidence/audio/apu_full.wav --out evidence/video
+        run: >-
+          python3 tools/checks/build_video.py
+          --frames evidence/frames --audio evidence/audio/apu_full.wav
+          --out evidence/video
       - name: name the proof screenshots (weapon states, HUD, motion)
         run: python3 tools/checks/name_frames.py
       - name: audit report (OAM budget / sprite stability / weapon stats)
