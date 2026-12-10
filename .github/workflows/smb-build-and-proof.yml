@@ -117,10 +117,14 @@ jobs:
       - name: run the emulator session (scripted play, all three weapons)
         timeout-minutes: 20
         run: |
-          mkdir -p evidence
+          mkdir -p evidence/frames evidence/audio evidence/video
           set +e
+          # Software GL inside the runner: no real GPU, and FCEUX's Qt window
+          # still needs a display, so run the emulator on a virtual one.
+          export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+          export SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11
           MC_EVIDENCE="$PWD/evidence" MC_ROM_MODE=mod MC_FRAMES=540 \
-          timeout 600 xvfb-run -a fceux \
+          timeout 600 xvfb-run -a -s "-screen 0 640x480x24" fceux \
             --loadlua "$PWD/tools/emu/run_proof.lua" \
             "$PWD/build/mario-contra-smb.nes" > emu.log 2>&1
           rc=$?
@@ -129,6 +133,7 @@ jobs:
           echo "--- session ---"
           tail -20 evidence/session.log 2>/dev/null
           echo "frames: $(ls evidence/frames/*.png 2>/dev/null | wc -l)"
+          ls -l evidence | head -20
           if [ ! -s evidence/proof_report.json ]; then
             echo "::error::the emulator produced no proof report"
             exit 1

@@ -20,7 +20,14 @@
 --   $47   the mod's 10-byte state block (weapon, ammo, cooldown, recoil, ...)
 -- ============================================================================
 
-local EVID = os.getenv("MC_EVIDENCE") or "evidence"
+local EVID = os.getenv("MC_EVIDENCE")
+if not EVID or EVID == "" then
+  -- the script runs with the emulator's working directory, which is not the
+  -- repo root; a relative path would scatter files. Anchor it to the script.
+  local info = debug.getinfo(1, "S")
+  local dir = info and info.source and info.source:match("^@(.*)[/\\][^/\\]*$")
+  EVID = (dir or ".") .. "/../../evidence"
+end
 local ROM_MODE = os.getenv("MC_ROM_MODE") or "mod"
 os.execute("mkdir -p " .. EVID .. "/frames " .. EVID .. "/audio " .. EVID .. "/video")
 local function ev(n) return EVID .. "/" .. n end
@@ -31,6 +38,32 @@ local function log(s)
 end
 
 local function rd(a) return memory.readbyte(a) end
+
+-- One place that knows how to get a frame onto disk. gui.savescreenshotas is
+-- the direct writer; if the video surface is not available (headless driver,
+-- broken GL context) we fall back to the GD image and write the PNG ourselves.
+-- A missing screenshot must be visible in the log, never silent.
+local shots_failed = 0
+local shot_err = nil
+local function shot(path)
+  if pcall(function() gui.savescreenshotas(path) end) then
+    local fh = io.open(path, "rb")
+    if fh then fh:close(); return true end
+  end
+  if gui and gui.gdscreenshot then
+    local ok, img = pcall(function()
+      local g = gui.gdscreenshot()
+      if g and g.png then return g:png() end
+      return nil
+    end)
+    if ok and img then
+      local fh = io.open(path, "wb")
+      if fh then fh:write(img); fh:close(); return true end
+    end
+  end
+  shot_err = shot_err or path
+  return false
+end
 local function frames() return emu.framecount() end
 
 -- ---------------- mod state (zero page $47-$50) ----------------
@@ -76,8 +109,10 @@ local apu_ok = pcall(function()
   for _, a in ipairs({ 0x4000, 0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006,
                        0x4007, 0x4008, 0x400A, 0x400B, 0x400C, 0x400E, 0x400F,
                        0x4015 }) do
-    memory.registerwrite(a, function()
-      apu[#apu + 1] = string.format("%d,%d,%d", frames(), a, rd(a))
+    memory.registerwrite(a, function(addr, size, value)
+      local v = value
+      if type(v) ~= "number" then v = rd(a) end
+      apu[#apu + 1] = string.format("%d,%d,%d", frames(), a, v)
     end)
   end
 end)
@@ -143,12 +178,28 @@ local script = {
   { 521, 540, { select = true } },                         -- switch while moving
 }
 
+-- Returns BOTH forms: the button table FCEUX's joypad.set consumes, and the
+-- numeric bitmask that gets logged so the script is auditable frame by frame.
 local function input_for(f)
   for _, s in ipairs(script) do
-    if f >= s[1] and f <= s[2] then return pad(s[3]) end
+    if f >= s[1] and f <= s[2] then return s[3], pad(s[3]) end
   end
-  return 0
+  return {}, 0
 end
+
+-- One call site so the argument shape can only be wrong in one place.
+local function set_pad(tab)
+  local ok = pcall(function() joypad.set(1, tab) end)
+  if not ok then
+    ok = pcall(function() joypad.set(tab) end)
+  end
+  if not ok then log("PROOF fatal: joypad.set rejected the input table") end
+end
+
+-- Run at the console's own rate. Measuring frame times on an unthrottled
+-- emulator would report the host's throughput, not the game's cadence, and the
+-- FPS gate would be meaningless.
+pcall(function() emu.speedmode("normal") end)
 
 -- ---------------- main loop ----------------
 local TOTAL = tonumber(os.getenv("MC_FRAMES") or "540")
@@ -160,6 +211,8 @@ local events = {}
 local hud_writes = 0
 local hud_prev = 0
 local recoil_frames = 0
+local last_mask = 0
+local lag_start = emu.lagcount()
 
 log("PROOF start rom_mode=" .. ROM_MODE .. " total_frames=" .. TOTAL)
 
@@ -171,8 +224,9 @@ while frames() < TOTAL do
     break
   end
 
-  local p = input_for(f)
-  joypad.set(1, p)
+  local ptab, pmask = input_for(f)
+  set_pad(ptab)
+  last_mask = pmask
 
   local t0 = os.clock()
   emu.frameadvance()
@@ -204,9 +258,8 @@ while frames() < TOTAL do
   hud_prev = hd
 
   -- one PNG per rendered frame: the video is cut from exactly these
-  pcall(function()
-    gui.savescreenshotas(string.format(ev("frames/frame_%04d.png"), f))
-  end)
+  local path = string.format(ev("frames/frame_%04d.png"), f)
+  if not shot(path) then shots_failed = shots_failed + 1 end
 
   if f % 60 == 0 then
     log(string.format(
@@ -247,6 +300,8 @@ if rep then
   "ammo_left": {"shotgun": %d, "ak47": %d, "smg": %d},
   "recoil_frames": %d,
   "hud_refreshes": %d,
+  "lag_frames": %d,
+  "screenshots_failed": %d,
   "sprites_max_per_scanline": %d,
   "world_number": %d,
   "area_number": %d,
@@ -258,12 +313,18 @@ if rep then
     shots[1], shots[2], shots[3], shooters,
     shotgun_ammo(), ak_ammo(), smg_ammo(),
     recoil_frames, hud_writes, worst_all,
+    emu.lagcount() - lag_start, shots_failed,
     rd(ENGINE.worldNumber) + 1, rd(ENGINE.areaNumber) + 1, rd(ENGINE.gameSub),
     table.concat(events, ",")))
   rep:close()
 end
 
 log(string.format(
-  "PROOF done frames=%d samples=%d switches=%d shots=%d sprites_max=%d",
-  frames(), #frame_times, switches, shooters, worst_all))
+  "PROOF done frames=%d samples=%d switches=%d shots=%d sprites_max=%d lag=%d shots_failed=%d",
+  frames(), #frame_times, switches, shooters, worst_all,
+  emu.lagcount() - lag_start, shots_failed))
+if shots_failed > 0 then
+  log("PROOF warning: " .. shots_failed .. " frames could not be captured" ..
+      (shot_err and (" (first: " .. shot_err .. ")") or ""))
+end
 if LOG then LOG:close() end
