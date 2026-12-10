@@ -1,0 +1,202 @@
+name: smb-build-and-proof
+
+# Builds the weapon mod on the REAL cartridge ROM, proves it in an emulator, and
+# publishes the measured evidence. Everything runs on the runner: the reference
+# ROM is pulled from Google Drive inside the job and never committed.
+#
+# Nothing here prints a credential. The Drive file is public, so it is fetched by
+# id with plain HTTP; no secret is required for the download and none is echoed.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tools/**'
+      - 'scripts/**'
+      - '.github/workflows/smb-build-and-proof.yml'
+  workflow_dispatch:
+    inputs:
+      reference_id:
+        description: 'Google Drive file id of the reference cartridge'
+        required: false
+        default: '1qi81jXoqxIVieMXm_wk5LfubigSzdphS'
+
+env:
+  REF_ID: ${{ inputs.reference_id || '1qi81jXoqxIVieMXm_wk5LfubigSzdphS' }}
+  REF_MD5: 'f94bb9bb55f325d9af8a0fff80b9376d'
+
+jobs:
+  build-and-prove:
+    name: build, gate, emulator proof, media
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # ---------------------------------------------------------------- tools
+      - name: install the toolchain inside the runner
+        timeout-minutes: 20
+        run: |
+          bash tools/ci/install_toolchain.sh
+          python3 -m pip install --quiet --disable-pip-version-check pillow
+
+      # ------------------------------------------------------- reference ROM
+      - name: pull the reference cartridge from Google Drive
+        timeout-minutes: 10
+        run: |
+          mkdir -p build reference
+          # public file: drive.usercontent is the direct-download endpoint and is
+          # the one that keeps working after the "can't scan for viruses" page
+          curl -fL --retry 3 --retry-delay 2 -o reference.nes \
+            "https://drive.usercontent.google.com/download?id=${REF_ID}&export=download&confirm=t"
+          ls -l reference.nes
+          echo "md5: $(md5sum reference.nes | cut -d' ' -f1)"
+          actual=$(md5sum reference.nes | cut -d' ' -f1)
+          if [ "$actual" != "$REF_MD5" ]; then
+            echo "::error::the Drive file is not the expected cartridge (md5 $actual)"
+            exit 1
+          fi
+          echo "reference md5 matches $REF_MD5"
+          python3 - <<'PY'
+          import json
+          d = open('reference.nes', 'rb').read()
+          print('size', len(d), 'header', list(d[:16]))
+          json.dump({'md5': __import__('hashlib').md5(d).hexdigest(),
+                     'sha256': __import__('hashlib').sha256(d).hexdigest(),
+                     'size': len(d)},
+                    open('build/reference_manifest.json', 'w'), indent=2)
+          PY
+
+      # ------------------------------------------------------------ the RAM
+      - name: prove the mod's RAM is free in this cartridge
+        run: python3 tools/checks/check_ram.py
+
+      # ------------------------------------------------------ the two builds
+      - name: build the untouched cartridge (byte-identity proof)
+        run: python3 tools/ci/build_mod.py --mode original \
+               --out build/original.nes --reference reference.nes
+
+      - name: build the mod (48 KiB PRG, extra bank, original bank untouched)
+        run: python3 tools/ci/build_mod.py --mode mod \
+               --out build/mario-contra-smb.nes --reference reference.nes
+
+      # -------------------------------------------------------------- gates
+      - name: ROM contract (header, mapper, vectors, original bank integrity)
+        run: |
+          python3 tools/checks/check_rom.py --mode original \
+            --rom build/original.nes --reference reference.nes
+          python3 tools/checks/check_rom.py --mode mod \
+            --rom build/mario-contra-smb.nes --reference reference.nes
+
+      - name: CHR integrity (identical to the cartridge, 2bpp intact)
+        run: python3 tools/checks/check_chr.py \
+               --rom build/mario-contra-smb.nes --reference reference.nes
+
+      - name: the build is deterministic (two runs, one hash)
+        run: |
+          python3 tools/ci/build_mod.py --mode mod \
+            --out build/mario-contra-smb-2.nes --reference reference.nes
+          a=$(sha256sum build/mario-contra-smb.nes | cut -d' ' -f1)
+          b=$(sha256sum build/mario-contra-smb-2.nes | cut -d' ' -f1)
+          echo "run1 $a"; echo "run2 $b"
+          [ "$a" = "$b" ] || { echo "::error::the build is not reproducible"; exit 1; }
+
+      - name: upload ROM (built artefact, never committed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mario-contra-smb-rom
+          path: |
+            build/mario-contra-smb.nes
+            build/original.nes
+            build/reference_manifest.json
+            build/smb_patched.asm
+
+      # ----------------------------------------------------- emulator proof
+      - name: run the emulator session (scripted play, all three weapons)
+        timeout-minutes: 20
+        run: |
+          mkdir -p evidence
+          set +e
+          MC_EVIDENCE="$PWD/evidence" MC_ROM_MODE=mod MC_FRAMES=540 \
+          timeout 600 xvfb-run -a fceux \
+            --loadlua "$PWD/tools/emu/run_proof.lua" \
+            "$PWD/build/mario-contra-smb.nes" > emu.log 2>&1
+          rc=$?
+          echo "fceux exit=$rc (0 clean, 124 timeout)"
+          tail -30 emu.log
+          echo "--- session ---"
+          tail -20 evidence/session.log 2>/dev/null
+          echo "frames: $(ls evidence/frames/*.png 2>/dev/null | wc -l)"
+          if [ ! -s evidence/proof_report.json ]; then
+            echo "::error::the emulator produced no proof report"
+            exit 1
+          fi
+          cat evidence/proof_report.json
+
+      - name: FPS / frame-time gate on the measured frame times
+        run: |
+          python3 scripts/check_fps_gate.py \
+            --input evidence/frame_times.json \
+            --min-avg-fps 58 --min-1pct-fps 54 --max-frame-ms 33.4 \
+            --markdown-out evidence/fps_report.md
+          cat evidence/fps_report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: audio from the real APU register trace
+        run: |
+          python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv \
+            --wav evidence/audio/apu_full.wav
+          ls -l evidence/audio
+
+      - name: video (60 fps, one video frame per console frame)
+        run: |
+          python3 tools/checks/build_video.py \
+            --frames evidence/frames --audio evidence/audio/apu_full.wav \
+            --out evidence/video
+
+      - name: HUD and sprite gates on the captured frames
+        run: |
+          python3 tools/checks/check_hud_pixels.py --frames evidence/frames
+          python3 tools/checks/check_oam.py --audit evidence/oam_audit.csv
+
+      - name: summarise the run for the job page
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          print('\n### mario-contra-smb proof\n')
+          if os.path.exists('evidence/fps_report.md'):
+              print(open('evidence/fps_report.md').read())
+          if os.path.exists('evidence/proof_report.json'):
+              r = json.load(open('evidence/proof_report.json'))
+              print(f"- frames played: **{r['frames']}**")
+              print(f"- weapon switches: **{r['weapon_switches']}**")
+              s = r['shots']
+              print(f"- shots: shotgun {s['shotgun']}, AK-47 {s['ak47']}, "
+                    f"dual SMG {s['smg']} (total {s['total']})")
+              print(f"- recoil frames: **{r['recoil_frames']}**")
+              print(f"- max sprites on one scanline: **{r['sprites_max_per_scanline']}** "
+                    f"(budget 8)")
+              print(f"- reached world {r['world_number']} area {r['area_number']}")
+          PY
+
+      - name: upload proof bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-bundle
+          path: |
+            evidence/frames
+            evidence/video
+            evidence/audio
+            evidence/frame_times.json
+            evidence/fps_report.md
+            evidence/oam_audit.csv
+            evidence/apu_trace.csv
+            evidence/proof_report.json
+            evidence/session.log
+            emu.log
