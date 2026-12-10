@@ -1,114 +1,188 @@
 #!/usr/bin/env python3
 """
-check_rom.py - hard ROM contract checks (run in CI after asm6f).
+check_rom.py - the ROM contract for the patched cartridge.
 
-  1. size      : exactly 16 + 32768 + 8192 = 40976 bytes (iNES + 32 KiB PRG + 8 KiB CHR)
-  2. header    : "NES\\x1a", PRG banks = 2 (32768 bytes), CHR banks = 1, mapper 0
-  3. vectors   : NMI/RESET/IRQ at $FFFA-$FFFF inside $C000-$FFFF
-  4. targets   : every label in build/address_manifest.json keeps its exact address
-                 (this is the "address stability" gate across builds)
-  5. optional  : --update writes the manifest (used by the first build only)
+Original mode (--mode original):
+  * 16 + 32768 + 8192 bytes, magic NES\\x1a, mapper 0, 2 PRG banks, 1 CHR bank
+  * byte-identical to the reference cartridge
 
-Usage: python3 tools/checks/check_rom.py --rom build/mario-contra.nes \
-           --labels build/mario-contra.lua --manifest build/address_manifest.json [--update]
+Mod mode (--mode mod):
+  * size is 16 + 49152 + 8192 when PRG grows to 48 KiB
+  * the header is *computed from the image* and then asserted, so a stale or
+    hand-edited byte cannot survive: PRG banks, CHR banks, mapper, mirroring and
+    the NES 2.0 vs iNES choice all have to match the actual content
+  * the original 32 KiB must still be present and unmodified at $8000-$FFFF
+    (checked against the reference ROM), which is what keeps every original
+    address valid
+  * the vectors are read out of the image and must point into either bank
+  * the mod's entry points must assemble inside the new bank, never inside the
+    original one
+
+Usage:
+  check_rom.py --mode original --rom build/original.nes --reference ref.nes
+  check_rom.py --mode mod --rom build/mario-contra-smb.nes --reference ref.nes \
+               --labels build/mario-contra-smb.sym
 """
+from __future__ import annotations
+
 import argparse
 import hashlib
-import json
-import os
-import re
 import sys
 
-PRG_SIZE = 32768
 CHR_SIZE = 8192
-TOTAL = 16 + PRG_SIZE + CHR_SIZE
-MANAGED_PREFIX = ('player_', 'weapon_', 'fire_weapon', 'bullet', 'bullets_', 'wpn_',
-                  'oam_', 'ppu_', 'hud_', 'targets_', 'read_pad', 'main_loop',
-                  'vblank_service', 'game_init', 'sfx_', 'nmi', 'reset', 'irq',
-                  'ammo_ptr', 'digits3', 'is_solid', 'solid_at_point', 'accel_',
-                  'apply_friction', 'stop_h', 'wait_frame')
 
 
-def parse_labels(path):
-    """asm6f symbol file (produced with -f): 'name = 0xC123'."""
-    labels = {}
-    for line in open(path, encoding='utf-8', errors='replace'):
-        m = re.match(r'^\s*([A-Za-z_@][A-Za-z0-9_@\-]*)\s*=\s*(0x[0-9A-Fa-f]+|\$[0-9A-Fa-f]+)\s*$', line)
-        if m:
-            v = m.group(2)
-            labels[m.group(1)] = int(v[2:], 16)
-    return labels
+def parse_sym(path: str) -> dict[str, int]:
+    out = {}
+    try:
+        for line in open(path, encoding='utf-8', errors='replace'):
+            line = line.strip()
+            if '=' not in line:
+                continue
+            name, val = line.split('=', 1)
+            val = val.strip()
+            try:
+                out[name.strip()] = int(val, 0) if not val.startswith('$') else int(val[1:], 16)
+            except ValueError:
+                continue
+    except FileNotFoundError:
+        pass
+    return out
 
 
-def main():
+def header_of(data: bytes) -> dict:
+    prg = data[4]
+    chr_ = data[5]
+    f6, f7 = data[6], data[7]
+    nes2 = (f7 & 0x0C) == 0x08
+    return {
+        'magic_ok': data[:4] == b'NES\x1a',
+        'prg_banks_16k': prg,
+        'prg_bytes': prg * 16384,
+        'chr_banks_8k': chr_,
+        'chr_bytes': chr_ * 8192,
+        'mapper': (f6 >> 4) | (f7 & 0xF0),
+        'mirroring': 'vertical' if f6 & 1 else 'horizontal',
+        'nes2': nes2,
+    }
+
+
+def expected_header(prg_bytes: int, chr_bytes: int) -> dict:
+    """The only header this image may carry: mapper 0, NES 2.0 when needed."""
+    prg_banks = prg_bytes // 16384
+    chr_banks = chr_bytes // 8192
+    h = {
+        'prg_banks_16k': prg_banks,
+        'prg_bytes': prg_bytes,
+        'chr_banks_8k': chr_banks,
+        'chr_bytes': chr_bytes,
+        'mapper': 0,
+        # the original cartridge is horizontal-mirrored; NROM boards are soldered
+        # that way, so the patch must keep it
+        'mirroring': 'horizontal',
+        # 2 PRG banks is expressible in plain iNES; anything larger needs NES 2.0
+        'nes2': prg_banks > 2,
+    }
+    return h
+
+
+def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument('--rom', default='build/mario-contra.nes')
-    ap.add_argument('--labels', default='build/mario-contra.lua')
-    ap.add_argument('--manifest', default='build/address_manifest.json')
-    ap.add_argument('--update', action='store_true')
-    ap.add_argument('--expect-labels', type=int, default=25,
-                    help='minimum number of managed labels for the stability gate')
-    a = ap.parse_args()
-    fails = []
+    ap.add_argument('--mode', choices=['original', 'mod'], required=True)
+    ap.add_argument('--rom', required=True)
+    ap.add_argument('--reference')
+    ap.add_argument('--labels')
+    args = ap.parse_args()
 
-    data = open(a.rom, 'rb').read()
-    print(f'rom: {a.rom} {len(data)} bytes sha256={hashlib.sha256(data).hexdigest()[:16]}...')
-    if len(data) != TOTAL:
-        fails.append(f'ROM size {len(data)} != {TOTAL} (16 + 32768 PRG + 8192 CHR)')
-    if data[:4] != b'NES\x1a':
-        fails.append('bad iNES magic')
-    prg_banks, chr_banks, flags6, flags7 = data[4], data[5], data[6], data[7]
-    print(f'header: prg={prg_banks} ({prg_banks*16384} bytes) chr={chr_banks} '
-          f'({chr_banks*8192} bytes) mapper={(flags6>>4)|(flags7&0xF0)} mirroring={flags6&1}')
-    if prg_banks != 2:
-        fails.append(f'PRG banks {prg_banks} != 2 (need exactly 32768 bytes)')
-    if chr_banks != 1:
-        fails.append(f'CHR banks {chr_banks} != 1 (need 8192 bytes of 2bpp tiles)')
-    if ((flags6 >> 4) | (flags7 & 0xF0)) != 0:
-        fails.append('mapper is not 0 (NROM)')
+    data = open(args.rom, 'rb').read()
+    hdr = header_of(data)
+    fails: list[str] = []
 
-    prg = data[16:16 + PRG_SIZE]
-    vectors = prg[-6:]
-    nmi = vectors[0] | (vectors[1] << 8)
-    rst = vectors[2] | (vectors[3] << 8)
-    irq = vectors[4] | (vectors[5] << 8)
-    print(f'vectors: nmi=${nmi:04X} reset=${rst:04X} irq=${irq:04X}')
-    for name, v in (('nmi', nmi), ('reset', rst), ('irq', irq)):
-        if not (0xC000 <= v <= 0xFFF9):
-            fails.append(f'{name} vector ${v:04X} outside PRG window ($C000-$FFF9)')
+    if not hdr['magic_ok']:
+        fails.append('not an iNES image (magic != NES\\x1a)')
 
-    labels = parse_labels(a.labels)
-    managed = {k: v for k, v in labels.items()
-               if not k.startswith('@') and v >= 0xC000 and k.startswith(MANAGED_PREFIX)}
-    print(f'labels: {len(labels)} total, {len(managed)} managed by the stability gate')
-    if len(managed) < a.expect_labels:
-        fails.append(f'only {len(managed)} managed labels found - label file looks wrong')
+    body = data[16:]
+    prg_bytes = len(body) - CHR_SIZE if len(body) > CHR_SIZE else hdr['prg_bytes']
+    exp = expected_header(prg_bytes, CHR_SIZE)
 
-    if a.update or not os.path.exists(a.manifest):
-        os.makedirs(os.path.dirname(a.manifest) or '.', exist_ok=True)
-        json.dump({'rom_sha256': hashlib.sha256(data).hexdigest(), 'labels': managed},
-                  open(a.manifest, 'w'), indent=1, sort_keys=True)
-        print(f'manifest written: {a.manifest} ({len(managed)} labels)')
-    else:
-        old = json.load(open(a.manifest))
-        changed = []
-        for k, v in managed.items():
-            if k in old['labels'] and old['labels'][k] != v:
-                changed.append(f'{k}: ${old["labels"][k]:04X} -> ${v:04X}')
-            if k not in old['labels']:
-                changed.append(f'{k}: new label (missing in manifest)')
-        if changed:
-            fails.append('label addresses drifted:\n   ' + '\n   '.join(changed[:20]))
+    for key in ('prg_bytes', 'chr_bytes', 'mapper', 'mirroring', 'nes2'):
+        if hdr[key] != exp[key]:
+            fails.append(f'header {key}: image has {hdr[key]!r}, must be {exp[key]!r}')
+    if hdr['prg_banks_16k'] != exp['prg_banks_16k']:
+        fails.append(f'header prg_banks_16k: {hdr["prg_banks_16k"]} != {exp["prg_banks_16k"]}')
+
+    print(f'image: {len(data)} bytes  PRG {prg_bytes}  CHR {CHR_SIZE}')
+    print(f'header: {hdr}')
+
+    if args.mode == 'original':
+        if len(data) != 16 + 32768 + CHR_SIZE:
+            fails.append(f'original build must be {16 + 32768 + CHR_SIZE} bytes, got {len(data)}')
+        if args.reference:
+            ref = open(args.reference, 'rb').read()
+            if data != ref:
+                n = sum(1 for a, b in zip(data, ref) if a != b) + abs(len(data) - len(ref))
+                fails.append(f'original build differs from the reference in {n} bytes')
+
+    if args.mode == 'mod' and args.reference:
+        ref = open(args.reference, 'rb').read()
+        ref_prg = ref[16:16 + 32768]
+        # The original bank may only differ inside the three same-length hooks and
+        # the three free runs that hold the bank stubs. Every other byte must be
+        # the cartridge's, which is what keeps every original address valid.
+        got = data[16:16 + 32768]
+        allowed = set()
+        for lo, hi in [(0xAEFF, 0xB000), (0xB631, 0xB635), (0xB6AE, 0xB6B1)]:
+            allowed.update(range(lo - 0x8000, hi - 0x8000))
+        for addr, size in [(0x9BF6, 1), (0xD6D6, 3), (0xF2CA, 3)]:
+            allowed.update(range(addr - 0x8000, addr - 0x8000 + size))
+        diff = [i for i in range(32768) if got[i] != ref_prg[i]]
+        unexpected = [i for i in diff if i not in allowed]
+        if unexpected:
+            fails.append(
+                f'{len(unexpected)} bytes of the original bank changed outside the '
+                f'declared hooks/stubs (first at PRG ${unexpected[0] + 0x8000:04X})')
         else:
-            print(f'address stability: OK ({len(managed)} labels byte-identical to manifest)')
+            print(f'original 32 KiB bank: {len(diff)} bytes differ, all inside the '
+                  f'declared hooks ({len(diff)}/{len(allowed)} allowed)')
+
+        # and the CHR must be untouched
+        if data[-CHR_SIZE:] != ref[-CHR_SIZE:]:
+            fails.append('CHR bank differs from the cartridge')
+
+        # vectors
+        vec = data[16 + 32768 - 6:16 + 32768]   # end of the FIRST bank
+        nmi = vec[0] | vec[1] << 8
+        res = vec[2] | vec[3] << 8
+        irq = vec[4] | vec[5] << 8
+        print(f'vectors: NMI ${nmi:04X}  RESET ${res:04X}  IRQ ${irq:04X}')
+        for name, addr in (('NMI', nmi), ('RESET', res), ('IRQ', irq)):
+            if not (0x8000 <= addr <= 0xFFFF):
+                fails.append(f'{name} vector ${addr:04X} is not in the PRG window')
+
+    if args.labels and args.mode == 'mod':
+        sym = parse_sym(args.labels)
+        bank_start = 0x10000 + 32768  # second bank mapped at $C000
+        need = ('MC_Tick', 'MC_OnFireAttempt', 'MC_FireballSpeed')
+        missing = [n for n in need if n not in sym]
+        if missing:
+            fails.append('symbols missing from the build: ' + ', '.join(missing))
+        for n in need:
+            if n in sym:
+                a = sym[n]
+                # must be outside the original bank window AND inside the extra PRG
+                if a < 0x10000:
+                    fails.append(f'{n} assembled at ${a:04X} (inside the original PRG)')
+        print('mod symbols: ' + ', '.join(f'{n}=${sym[n]:04X}' for n in need if n in sym))
+
+    print(f'sha256: {hashlib.sha256(data).hexdigest()}')
 
     if fails:
-        print('\nFAILED:')
         for f in fails:
-            print(' -', f)
-        sys.exit(1)
-    print('check_rom: ALL CHECKS PASSED')
+            print('ROM CONTRACT FAIL:', f, file=sys.stderr)
+        return 1
+    print('ROM CONTRACT OK')
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

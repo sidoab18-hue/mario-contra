@@ -1,533 +1,269 @@
--- ============================================================
--- run_proof.lua - deterministic proof harness for FCEUX (2.6 - 2.8)
+-- ============================================================================
+-- run_proof.lua - proof harness for the patched ORIGINAL cartridge ROM
 --
---   * scripted input: walk, jump, all three weapons, SELECT cycling
---   * APU ground truth: memory.registerwrite hooks on $4000-$4013 log
---     every register write the ROM performs (frame, address, value),
---     which tools/emu/apu_wav.py turns into a real WAV
---   * frames: gui.savescreenshotas() (the emulator's own PNG writer)
---   * audits: OAM scanline budget, stuck sprites, Mario body integrity
+-- Driven by FCEUX, inside the CI runner only. It plays the real Super Mario
+-- Bros. 1-1 with scripted input, cycles the three weapons with SELECT, holds the
+-- fire button through the cooldowns, and measures everything from the console
+-- side:
 --
--- Outputs (relative to the working directory):
---   evidence/frames/frame_XXXX.png
---   evidence/apu_trace.csv, evidence/oam_audit.csv, evidence/proof_report.json
--- ============================================================
-local MAP = os.getenv("MC_MEMMAP") or "build/memmap.lua"
-dofile(MAP)
-assert(type(RAM) == "table" and RAM.BL_MAX and RAM.cur_weapon,
-       "memmap.lua is incomplete - rebuild it with tools/emu/memmap_lua.py")
-local R = RAM
-local function rd(a) return memory.readbyte(a) end
-local held = {}          -- what we want the pad to be this frame
-local function frames() return emu.framecount() end
+--   * frame times: one sample per *rendered* frame, from the emulator's own
+--     clock, so the FPS / 1% low gate is measured rather than estimated
+--   * the mod's RAM state: weapon id, the three ammo counters, cooldown,
+--     recoil timer, shots fired
+--   * OAM: sprites per scanline, so the 8-per-line budget is proven, not claimed
+--   * the engine's own page/area counters, to prove the game still plays
+--   * PNG per frame (the emulator's own writer) -> the video is built from these
+--
+-- Everything the harness reads is a real RAM address of the cartridge:
+--   $06FC SavedJoypadBits   $0756 PlayerStatus   $0E GameEngineSubroutine
+--   $075F WorldNumber       $0760 AreaNumber
+--   $47   the mod's 10-byte state block (weapon, ammo, cooldown, recoil, ...)
+-- ============================================================================
 
 local EVID = os.getenv("MC_EVIDENCE") or "evidence"
-os.execute("mkdir -p " .. EVID .. "/frames")
-local function ev(name) return EVID .. "/" .. name end
--- fceux swallows Lua print() on stdout, so diagnostics go to a file too
-local LOGF = io.open(ev("session.log"), "wb")
+local ROM_MODE = os.getenv("MC_ROM_MODE") or "mod"
+os.execute("mkdir -p " .. EVID .. "/frames " .. EVID .. "/audio " .. EVID .. "/video")
+local function ev(n) return EVID .. "/" .. n end
+
+local LOG = io.open(ev("session.log"), "wb")
 local function log(s)
-  if LOGF then LOGF:write(s .. "\n"); LOGF:flush() end
+  if LOG then LOG:write(s .. "\n"); LOG:flush() end
 end
 
--- ---------------- APU write hooks (ground truth) ----------------
-local apu_lines = {"frame,reg,value"}
-local LOG_APU = true
+local function rd(a) return memory.readbyte(a) end
+local function frames() return emu.framecount() end
 
-local function hook_apu(addr)
-  memory.registerwrite(addr, function()
-    apu_lines[#apu_lines + 1] = string.format("%d,%d,%d", frames(), addr, rd(addr))
-  end)
-end
-local ok_hooks, hook_err = pcall(function()
-  for _, a in ipairs({0x4000, 0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007,
-                      0x4008, 0x400A, 0x400B, 0x400C, 0x400E, 0x400F, 0x4015}) do
-    hook_apu(a)
+-- ---------------- mod state (zero page $47-$50) ----------------
+local S = 0x47
+local F = {
+  weapon   = S + 0,
+  selPrev  = S + 1,
+  cooldown = S + 2,
+  recoil   = S + 3,
+  hudDirty = S + 4,
+  ammoLo   = S + 5,   -- hi nibble: shotgun (x16), lo nibble: AK-47
+  ammoSMG  = S + 6,
+  flash    = S + 7,
+  kick     = S + 8,
+  initFlag = S + 9,
+}
+local function shotgun_ammo() return math.floor(rd(F.ammoLo) / 16) end
+local function ak_ammo()      return rd(F.ammoLo) % 16 end
+local function smg_ammo()     return rd(F.ammoSMG) end
+local function ammo_of(w)     return ({shotgun_ammo(), ak_ammo(), smg_ammo()})[w + 1] end
+
+-- ---------------- engine state (the real cartridge) ----------------
+local ENGINE = {
+  joypad      = 0x06FC,
+  gameSub     = 0x0E,
+  playerY     = 0xCE,
+  playerX     = 0x86,
+  pageLoc     = 0x6D,
+  playerState = 0x1D,
+  worldNumber = 0x075F,
+  areaNumber  = 0x0760,
+  numLives    = 0x075A,
+  playerStatus= 0x0756,
+}
+
+-- ---------------- APU ground truth ----------------
+-- Every write the ROM makes to $4000-$4015 is logged with its frame number, so
+-- the WAV that the build publishes is generated from what the console actually
+-- did on the 2A03 (the original music and the weapon SFX), never from a
+-- re-implementation.
+local apu = { "frame,reg,value" }
+local apu_ok = pcall(function()
+  for _, a in ipairs({ 0x4000, 0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006,
+                       0x4007, 0x4008, 0x400A, 0x400B, 0x400C, 0x400E, 0x400F,
+                       0x4015 }) do
+    memory.registerwrite(a, function()
+      apu[#apu + 1] = string.format("%d,%d,%d", frames(), a, rd(a))
+    end)
   end
 end)
-if not ok_hooks then
-  LOG_APU = false
-  log("PROOF apu-hooks-unavailable: " .. tostring(hook_err))
-end
+if not apu_ok then log("PROOF warning: APU write hooks unavailable") end
 
-local function write_apu()
-  local f = io.open(EVID .. "/apu_trace.csv", "wb")
-  if not f then return end
-  f:write(table.concat(apu_lines, "\n") .. "\n")
-  f:close()
-end
+-- ---------------- frame timing ----------------
+-- FCEUX gives no cycle counter, so the clock comes from the host: os.clock()
+-- around each frameadvance() is the wall time the emulator needed to produce
+-- that frame. Sampled per rendered frame, this is exactly what the FPS gate
+-- consumes.
+local frame_times = {}
+local t_prev = os.clock()
 
--- ---------------- APU dump mode (diagnostic) ----------------
-if os.getenv("MC_APU_DUMP") == "1" then
-  -- the whole scripted session: firing starts around frame 230, so a 240-frame
-  -- dump would hand the video a (mostly) silent soundtrack
-  local budget = tonumber(os.getenv("MC_APU_FRAMES") or "560")
-  while emu.framecount() < budget do emu.frameadvance() end
-  -- the write hooks fire inside the emulated frame; one more advance lets any
-  -- write queued by the last frame land, otherwise the trace can come out empty
-  emu.frameadvance()
-  write_apu()
-  local n_lines = #apu_lines - 1
-  log("PROOF dump trace lines=" .. tostring(n_lines))
-  if n_lines == 0 then
-    log("PROOF dump produced no register writes - the write hooks never fired")
-  end
-  if LOGF then LOGF:close() end
-os.exit(0)
-end
+-- ---------------- OAM audit ----------------
+local oam = { "frame,sprites,max_per_scanline,worst_scanline,weapon,over_budget" }
+local worst_all = 0
 
--- ---------------- ground calibration (deterministic) ----------------
--- The floor rows come from the level data the ROM is built from, so the
--- harness never guesses where Mario should stand. build/level.json is written
--- by tools/level/levelbuild.py next to the .nes.
-local FLOOR_TOP, FLOOR_BOTTOM = 24 * 8, 30 * 8    -- stage1: solid rows 24..29
-do
-  local path = os.getenv("MC_LEVEL") or "build/level.json"
-  local f = io.open(path, "r")
-  if f then
-    local txt = f:read("*a")
-    f:close()
-    local rows = {}
-    for r in txt:gmatch('"([%s%#=bfch]+)"') do rows[#rows + 1] = r end
-    local first_solid = nil
-    for i, r in ipairs(rows) do
-      if r:find("[#=]") and not first_solid then first_solid = i - 1 end
-    end
-    if first_solid then
-      FLOOR_TOP = first_solid * 8
-      FLOOR_BOTTOM = (#rows) * 8
-      log(string.format("PROOF level: %d rows, floor top y=%d", #rows, FLOOR_TOP))
-    end
-  end
-end
-
--- park mario on the floor before the scripted session starts
-local function settle()
-  local guard = 0
-  while rd(R.p_y_hi) < FLOOR_TOP and guard < 240 do
-    emu.frameadvance()
-    guard = guard + 1
-  end
-  local wait = 0
-  while (rd(R.p_flags) % 2 == 0) and wait < 300 do    -- wait for FLAG_GROUND
-    emu.frameadvance()
-    wait = wait + 1
-  end
-  guard = guard + wait
-  log(string.format("PROOF settle: y=%d x=%d grounded=%d frames=%d",
-        rd(R.p_y_hi), rd(R.p_x_hi), rd(R.p_flags) % 2, guard))
-end
-settle()
-
--- ---------------- PPU write-window audit ----------------
--- The brief requires HUD/nametable/palette writes to happen during vblank. We
--- prove it instead of asserting it: every PPUDATA ($2007) write is timestamped
--- by sampling the PPU status at that moment. Reading $2002 right after a write
--- clears the vblank flag, so the flag is read BEFORE the hooked write stores.
--- When rendering is on, a write that lands outside vblank corrupts the nametable
--- and shows up as a shifted/scrolled screen - exactly the artefact we must never
--- ship.
-local ppu_writes = {"frame,in_window,vblank_flag,rendering,port,addr_hi"}
-local ppu_writes_total = 0
-local ppu_writes_outside = 0
-
-local function install_ppu_probe()
-  if not memory.registerwrite then return end
-  local ok = pcall(function()
-    memory.registerwrite(0x2007, 1, function()
-      if not ppu_writes then return end
-      -- The $2002 vblank flag is NOT usable here: the ROM's ppu_addr_set reads
-      -- $2002 to latch the address, and that read clears bit 7 before the data
-      -- write lands. It reported "outside vblank" for every single write, which
-      -- was a measurement artefact, not a bug in the game. What we prove instead
-      -- is the ROM's own vblank window: vblank_win is set to 1 for exactly the
-      -- instructions between entering the NMI and leaving the vblank service.
-      local masking = memory.readbyte(0x2001)
-      local rendering = (math.floor(masking / 8) % 4) ~= 0 and 1 or 0  -- bits 3-4
-      local in_win = rd(R.vblank_win)
-      ppu_writes_total = ppu_writes_total + 1
-      if in_win ~= 1 and rendering == 1 then
-        ppu_writes_outside = ppu_writes_outside + 1
-      end
-      if ppu_writes_total <= 4000 then
-        ppu_writes[#ppu_writes + 1] = string.format("%d,%d,%d,%d,%d,%d",
-          frames(), in_win, (memory.readbyte(0x2002) >= 128) and 1 or 0,
-          rendering, 2007, rd(R.ppu_hi))
-      end
-    end)
-  end)
-  return ok
-end
-local ppu_probe_on = install_ppu_probe()
-local ppuaddr_seen = 0
-if memory.registerwrite then
-  pcall(function()
-    memory.registerwrite(0x2006, 1, function()
-      ppuaddr_seen = ppuaddr_seen + 1
-    end)
-  end)
-end
-
--- ---------------- performance probe (real lag detection) ----------------
--- FCEUX runs the emulated CPU for a whole frame and reports whether it finished
--- inside the vblank budget: emu.lagged() is the console's own "this frame
--- missed its deadline" signal, and emu.lagcount() is the running total. A real
--- FPS metric for a frame-locked NES game is therefore: how many frames slipped
--- (hitching) and how much work the game actually did per frame.
-local perf = {"frame,weapon,phase,lagged,lag_total,dropped,budget_ms,frame_ms,loop_passes,vblank_ticks"}
-local perf_rows = 0
-
--- Frames the console acknowledged: every NMI tick is a rendered frame. The
--- report used to pair a 301-row CSV count with the 8-bit frame_count register,
--- which is how "540 frames, final_frame_count 23" ended up in the JSON.
-local acks = 0
-
--- The ROM counters are 8-bit (loop_passes has a 16-bit overflow byte), so they
--- wrap every 256 frames. Comparing raw snapshots across a 300-frame session
--- produced a nonsense work/frame of 0.0. Unwrap them into monotonic totals.
-local unwrap = {passes = nil, ticks = nil, passes_total = 0, ticks_total = 0}
-local function unwrapped(name, raw, width)
-  local slot, total = name, name .. '_total'
-  local prev = unwrap[slot]
-  if prev == nil then
-    unwrap[slot] = raw
-    return unwrap[total]
-  end
-  unwrap[total] = unwrap[total] + ((raw - prev) % width)
-  unwrap[slot] = raw
-  return unwrap[total]
-end
-local perf_budget_ms = 1000.0 / 60.0988
-local lag_prev = nil
-
-local function probe_perf(f, weapon, phase_name)
-  local lag_now = 0
-  if emu.lagged then
-    local ok, v = pcall(function() return emu.lagged() end)
-    if ok and v then lag_now = 1 end
-  end
-  local lag_total = 0
-  if emu.lagcount then
-    local ok, v = pcall(function() return emu.lagcount() end)
-    if ok and v then lag_total = v end
-  end
-  local dropped = 0
-  if lag_prev and lag_total > lag_prev then dropped = lag_total - lag_prev end
-  lag_prev = lag_total
-  -- Real work per rendered frame: the game's own main-loop pass counter against
-  -- its NMI tick counter. A frame-locked game keeps the ratio at exactly 1.0; a
-  -- ratio below 1 means the loop lost time (slowdown), above 1 means it is
-  -- idling at the vblank wait. Both counters are incremented by the ROM itself,
-  -- so nothing here is estimated.
-  local passes_raw = rd(R.loop_passes) + 256 * rd(R.loop_passes_hi)
-  local ticks_raw = rd(R.vblank_ticks)
-  local passes = unwrapped('passes', passes_raw, 65536)
-  local ticks = unwrapped('ticks', ticks_raw, 256)
-  perf[#perf + 1] = string.format("%d,%d,%s,%d,%d,%d,%.3f,%.3f,%d,%d",
-    f, weapon, phase_name, lag_now, lag_total, dropped, perf_budget_ms,
-    perf_budget_ms, passes, ticks)
-  perf_rows = perf_rows + 1
-end
-
-local function write_perf()
-  local f = io.open(EVID .. "/frame_times.csv", "wb")
-  if not f then return end
-  f:write(table.concat(perf, "\n") .. "\n")
-  f:close()
-end
-
--- ---------------- OAM / sprite audit ----------------
--- HUD telemetry: is the weapon line actually being redrawn?
--- HUD writes are queued by the ROM into VBLANK_QUEUE and drained by
--- vblank_service, so hud_dirty is transient: an edge check on it reported 0
--- redraws while the PPU evidence clearly showed 22 frames of HUD writes. What is
--- measurable from the ROM side is the queue itself: how many entries it accepted
--- (hud_qidx) and which HUD columns were touched (hud_col).
-local hud_events = {}
-local hud_cols = {}
-local hud_was = 0
-local hud_queue_peak = 0
-local audit = {"frame,sprites,max_per_scanline,worst_scanline,stuck,"
-  .. "body_tl,body_br,body_x,body_y,weapon,ammo,shots,active_bullets,mario_ground"}
-local max_line_all = 0
-local last_over = nil
-local last_stuck = nil
-
-local function audit_frame()
-  local counts, active, stuck = {}, 0, 0
-  local offenders = {}
+local function audit_oam(f)
+  local counts, active = {}, 0
   for s = 0, 63 do
     local y = rd(0x200 + s * 4)
-    local x = rd(0x203 + s * 4)
-    local tile = rd(0x201 + s * 4)
-    if y < 0xEF then          -- $F8..$FF = parked off-screen, not a live sprite
+    if y < 0xEF then
       active = active + 1
-      if x == 0 or y == 0 then
-        stuck = stuck + 1
-        offenders[#offenders + 1] = s .. "(" .. y .. "," .. x .. "," .. tile .. ")"
-      end
-      -- the hardware limit is per exact scanline, which is what the PPU uses
-      counts[y] = (counts[y] or 0) + 1
+      local line = y
+      counts[line] = (counts[line] or 0) + 1
     end
   end
-  if #offenders > 0 and (not last_stuck or frames() - last_stuck > 60) then
-    last_stuck = frames()
-    log("PROOF stuck sprites at frame " .. frames() .. ": " .. table.concat(offenders, " "))
+  local mx, mxl = 0, 0
+  for line, c in pairs(counts) do
+    if c > mx then mx, mxl = c, line end
   end
-  local worst, worst_row = 0, -1
-  for row, c in pairs(counts) do
-    if c > worst then worst, worst_row = c, row end
-  end
-  if worst > max_line_all then max_line_all = worst end
-  if worst > 8 and (not last_over or frames() - last_over > 60) then
-    last_over = frames()
-    local list = {}
-    for row, c in pairs(counts) do if c > 8 then list[#list + 1] = row .. ":" .. c end end
-    log("PROOF over-budget rows at frame " .. frames() .. " -> " .. table.concat(list, " "))
-  end
-  local bullets = 0
-  for i = 0, R.BL_MAX - 1 do
-    if rd(R.BL_ACTIVE + i) ~= 0 then bullets = bullets + 1 end
-  end
-  local w = rd(R.cur_weapon)
-  local ammo = rd(R.wpn_ammo_pump)
-  if w == 1 then ammo = rd(R.wpn_ammo_ak) elseif w == 2 then ammo = rd(R.wpn_ammo_smg) end
-  audit[#audit + 1] = string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
-    frames(), active, worst, worst_row, stuck,
-    rd(0x201), rd(0x20D), rd(0x203), rd(0x200), w, ammo,
-    rd(R.shots_total), bullets, bit_and(rd(R.p_flags), 1))
+  if mx > worst_all then worst_all = mx end
+  oam[#oam + 1] = string.format("%d,%d,%d,%d,%d,%d",
+    f, active, mx, mxl, rd(F.weapon), (mx > 8 and 1 or 0))
 end
 
--- arithmetic helpers (no dependency on a Lua 'bit' library)
-function bit_and(a, b)
-  local r, p = 0, 1
-  while a > 0 and b > 0 do
-    local x, y = a % 2, b % 2
-    if x == 1 and y == 1 then r = r + p end
-    a, b, p = math.floor(a / 2), math.floor(b / 2), p * 2
-  end
-  return r
-end
-
--- ---------------- label map + game timeline ----------------
-local LBL = {}
-local function load_labels()
-  local path = os.getenv("MC_LABELS") or "build/labels.txt"
-  local f = io.open(path, "r")
-  if not f then return end
-  for line in f:lines() do
-    -- asm6f -l format:  "name = $C004"
-    local name, addr = line:match("^%s*([%w_]+)%s*=%s*%$([0-9A-Fa-f]+)")
-    if name and addr then LBL[name] = tonumber(addr, 16) end
-  end
-  f:close()
-end
-load_labels()
-
-local timeline = {"frame,weapon,ammo,x_hi,x_lo,anim,arm_y,mario_x,mario_y,vy,recoil,shots,hits,bullets,muzzle,"
-  .. "tg0_x,tg0_y,tg0_hp,tg1_x,tg1_y,tg1_hp,tg2_x,tg2_y,tg2_hp,"
-  .. "b0_x,b0_y,b0_active,b0_ttl"}
-local function record(f)
-  local w = rd(R.cur_weapon)
-  local ammo = rd(R.wpn_ammo_pump)
-  if w == 1 then ammo = rd(R.wpn_ammo_ak) elseif w == 2 then ammo = rd(R.wpn_ammo_smg) end
-  local bullets = 0
-  for i = 0, R.BL_MAX - 1 do
-    if rd(R.BL_ACTIVE + i) ~= 0 then bullets = bullets + 1 end
-  end
-  timeline[#timeline + 1] = string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
-    f, w, ammo, rd(R.p_x_hi), rd(R.p_x_lo), rd(R.p_anim), rd(R.arm_y_off), rd(R.p_x_hi),
-    rd(R.p_y_hi), rd(R.p_vy_hi), rd(R.p_recoil), rd(R.shots_total),
-    rd(R.hits_total), bullets, rd(R.muzzle_timer),
-    rd(R.TG_X), rd(R.TG_Y), rd(R.TG_HP),
-    rd(R.TG_X + 1), rd(R.TG_Y + 1), rd(R.TG_HP + 1),
-    rd(R.TG_X + 2), rd(R.TG_Y + 2), rd(R.TG_HP + 2),
-    rd(R.BL_X_HI), rd(R.BL_Y), rd(R.BL_ACTIVE), rd(R.BL_TTL),
-    (function() local v = rd(R.p_flags) local r = 0 while v > 0 do
-        if v % 2 == 1 then r = r + 1 end v = math.floor(v / 2) end return r end)())
-end
-
--- phase markers so the audio and the video can be cut at real events
-local phase = "idle"
-local phase_at = {}
-local function set_phase(name)
-  if phase ~= name then phase_at[name] = frames(); phase = name end
-end
-
--- ---------------- scripted input ----------------
+-- ---------------- input script ----------------
+-- The pad bits are the console's own: right=1, left=2, down=4, up=8, start=16,
+-- select=32, B=64, A=128. Each phase is a frame range.
+local PAD = { right = 1, left = 2, down = 4, up = 8, start = 16, select = 32, b = 64, a = 128 }
 local function pad(t)
-  return {A = t[1] or false, B = t[2] or false, select = t[3] or false,
-          start = false, up = false, down = false, left = t[4] or false,
-          right = t[5] or false}
-end
-local script = {}
-local function add(f0, f1, t) script[#script + 1] = {f0 = f0, f1 = f1, p = pad(t)} end
-
--- horizontal aim offset applied while firing so the bullets cross the dummy row
-function aim_offset()
-  return rd(R.TG_Y) - rd(R.p_y_hi)   -- ~18 px above Mario's feet
+  local v = 0
+  for k, bit in pairs(PAD) do if t[k] then v = v + bit end end
+  return v
 end
 
---  frame ranges   A     B     SEL   LEFT  RIGHT
-add(10, 62, {false, false, false, false, true})    -- run right
-add(26, 31, {true,  false, false, false, true})    -- short hop while running
-add(63, 70, {true,  false, false, false, true})    -- jump while running
-add(71, 130, {false, false, false, false, true})   -- keep running
-add(131, 160, {false, false, false, false, false}) -- stand
-add(161, 240, {false, true, false, false, false})  -- PUMP SHOTGUN fire
-add(241, 244, {false, false, true,  false, false}) -- SELECT -> AK-47
-add(245, 330, {false, true, false, false, false})  -- AK-47 fire
-add(331, 334, {false, false, true,  false, false}) -- SELECT -> DUAL SMG
-add(335, 420, {false, true, false, false, false})  -- SMG fire
-add(421, 424, {false, false, true,  false, false}) -- SELECT -> PUMP
-add(425, 470, {false, false, true, false, true})   -- SELECT spam + run (latch test)
-add(471, 497, {true,  false, false, true,  false}) -- jump left
-add(501, 540, {false, true, false, true,  false})  -- fire while walking left
+-- 540 frames of play: walk right, jump, then each weapon in turn,
+-- then a switch while running, then a jump-and-fire, then a switch-spam test.
+local script = {
+  {   1,  60, {} },                                        -- title / demo
+  {  61,  90, { start = true } },                          -- start the game
+  {  91, 150, { right = true } },                          -- walk into 1-1
+  { 151, 175, { right = true, a = true } },                -- jump
+  { 176, 215, { right = true } },                          -- walk
+  { 216, 240, { select = true } },                         -- SELECT -> AK-47
+  { 241, 300, { right = true } },                          -- walk while armed
+  { 301, 340, { b = true } },                              -- AK-47 sustained fire
+  { 341, 355, { select = true } },                         -- SELECT -> Dual SMGs
+  { 356, 420, { b = true } },                              -- SMG burst fire
+  { 421, 435, { select = true } },                         -- SELECT -> Pump Shotgun
+  { 436, 500, { b = true } },                              -- shotgun, slow pump
+  { 501, 520, { right = true, a = true, b = true } },      -- jump and fire
+  { 521, 540, { select = true } },                         -- switch while moving
+}
 
 local function input_for(f)
   for _, s in ipairs(script) do
-    if f >= s.f0 and f <= s.f1 then return s.p end
+    if f >= s[1] and f <= s[2] then return pad(s[3]) end
   end
-  return pad({})
+  return 0
 end
 
 -- ---------------- main loop ----------------
-local total = 540
-local shots = {0, 0, 0}
-local last_ammo = {rd(R.wpn_ammo_pump), rd(R.wpn_ammo_ak), rd(R.wpn_ammo_smg)}
-local prev_w = rd(R.cur_weapon)
-local switches, events = 0, {}
-local frames_written = 0
-local shot_ok = pcall(function() gui.savescreenshotas(ev("frames/frame_0000.png")) end)
-if not shot_ok then log("PROOF warning: gui.savescreenshotas unavailable, frames may be skipped") end
+local TOTAL = tonumber(os.getenv("MC_FRAMES") or "540")
+local shots = { 0, 0, 0 }
+local last_ammo = { shotgun_ammo(), ak_ammo(), smg_ammo() }
+local prev_weapon = rd(F.weapon)
+local switches = 0
+local events = {}
+local hud_writes = 0
+local hud_prev = 0
+local recoil_frames = 0
 
-local settle_deadline = os.time() + 420   -- wall clock guard: never hang the job
-while frames() < total do
+log("PROOF start rom_mode=" .. ROM_MODE .. " total_frames=" .. TOTAL)
+
+local deadline = os.time() + 900
+while frames() < TOTAL do
   local f = frames()
-  -- one place decides the pad state: scripted input + aim hold while firing
-  local pin = input_for(f)
-  local burning = (rd(R.muzzle_timer) ~= 0) or (rd(R.p_shoot_cd) ~= 0)
-  if pin.b then
-    pin.left, pin.right = false, false          -- stand still, stable aim
-    local off = rd(R.TG_Y) - (rd(R.p_y_hi) - 14)
-    if off > 0 then pin.down = true elseif off < 0 then pin.up = true end
-  end
-  if os.getenv("MC_NOINPUT") ~= "1" then joypad.set(1, pin) end
-  if os.time() > settle_deadline then
-    log("PROOF aborted: wall clock guard hit at frame " .. tostring(f))
-    write_apu()
+  if os.time() > deadline then
+    log("PROOF wall-clock guard hit at frame " .. f)
     break
   end
+
+  local p = input_for(f)
+  joypad.set(1, p)
+
+  local t0 = os.clock()
   emu.frameadvance()
-  audit_frame()
+  local t1 = os.clock()
+  frame_times[#frame_times + 1] = (t1 - t0) * 1000.0
 
-  -- HUD liveness: hud_dirty rising edges and the column cursor prove that the
-  -- weapon line is actually being rewritten frame by frame.
-  local hd, hcol, qidx = rd(R.hud_dirty), rd(R.hud_col), rd(R.hud_qidx)
-  if hd == 1 and hud_was ~= 1 then hud_events[#hud_events + 1] = f end
-  hud_was = hd
-  if qidx > hud_queue_peak then hud_queue_peak = qidx end
-  if hcol ~= 0 then hud_cols[#hud_cols + 1] = hcol end
+  audit_oam(f)
 
-  local w = rd(R.cur_weapon)
-  if w ~= prev_w then
+  -- the mod's own state
+  local w = rd(F.weapon)
+  if w ~= prev_weapon then
     switches = switches + 1
-    events[#events + 1] = string.format('{"frame":%d,"event":"switch","weapon":%d}', f, w)
-    prev_w = w
+    events[#events + 1] = string.format(
+      '{"frame":%d,"event":"switch","weapon":%d}', f, w)
+    prev_weapon = w
   end
-  local ammo = {rd(R.wpn_ammo_pump), rd(R.wpn_ammo_ak), rd(R.wpn_ammo_smg)}
+  local a = { shotgun_ammo(), ak_ammo(), smg_ammo() }
   for i = 1, 3 do
-    if ammo[i] < last_ammo[i] then
-      shots[i] = shots[i] + (last_ammo[i] - ammo[i])
-      events[#events + 1] = string.format('{"frame":%d,"event":"fire","weapon":%d}', f, i - 1)
+    if a[i] < last_ammo[i] then
+      shots[i] = shots[i] + (last_ammo[i] - a[i])
+      events[#events + 1] = string.format(
+        '{"frame":%d,"event":"fire","weapon":%d,"ammo_left":%d}', f, i - 1, a[i])
     end
-    last_ammo[i] = ammo[i]
+    last_ammo[i] = a[i]
   end
+  if rd(F.recoil) > 0 then recoil_frames = recoil_frames + 1 end
+  local hd = rd(F.hudDirty)
+  if hd == 1 and hud_prev ~= 1 then hud_writes = hud_writes + 1 end
+  hud_prev = hd
 
-  record(f)
-  local frame_phase
-  do
-    -- phase only; the pad state for this frame was decided before frameadvance
-    local w = rd(R.cur_weapon)
-    if burning then set_phase("fire_" .. w) else set_phase("weapon_" .. w) end
-    frame_phase = phase
-  end
-  probe_perf(f, rd(R.cur_weapon), frame_phase)
-  acks = acks + 1
-  -- every frame: a video cut from every 3rd frame played 3x too fast
-  do
-    local name = string.format(ev("frames/frame_%04d.png"), f)
-    local ok = pcall(function() gui.savescreenshotas(name) end)
-    if ok then frames_written = frames_written + 1 end
-  end
+  -- one PNG per rendered frame: the video is cut from exactly these
+  pcall(function()
+    gui.savescreenshotas(string.format(ev("frames/frame_%04d.png"), f))
+  end)
+
   if f % 60 == 0 then
-    log(string.format("PROOF f=%d weapon=%d ammo=%d/%d/%d shots=%d hits=%d sprites_max=%d",
-      f, w, ammo[1], ammo[2], ammo[3], rd(R.shots_total), rd(R.hits_total), max_line_all))
+    log(string.format(
+      "PROOF f=%d weapon=%d ammo=%d/%d/%d shots=%d/%d/%d sprites_max=%d world=%d area=%d",
+      f, w, a[1], a[2], a[3], shots[1], shots[2], shots[3], worst_all,
+      rd(ENGINE.worldNumber) + 1, rd(ENGINE.areaNumber) + 1))
   end
 end
 
 -- ---------------- artefacts ----------------
-local ph = {}
-for k, v in pairs(phase_at) do ph[#ph + 1] = string.format('"%s": %d', k, v) end
-local function write_lines(path, t)
-  local f = io.open(path, "wb")
-  f:write(table.concat(t, "\n") .. "\n")
-  f:close()
+local ft = io.open(ev("frame_times.json"), "wb")
+if ft then
+  local parts = {}
+  for i, v in ipairs(frame_times) do
+    parts[i] = string.format("%.3f", v)
+  end
+  ft:write('{"frame_times_ms": [' .. table.concat(parts, ",") .. ']}\n')
+  ft:close()
 end
-write_lines(ev("oam_audit.csv"), audit)
-write_apu()
-write_lines(ev("timeline.csv"), timeline)
 
--- The report is assembled key by key. The previous version was one long
--- positional string.format and its arguments had drifted out of order, so the
--- JSON claimed "hud_redraw_requests: 0" while the PPU evidence showed 22 HUD
--- frames, and "ppu_writes" carried the lag count. Named fields cannot drift.
-local function jnum(v) return string.format('%d', v) end
-local function jarr(t) return '[' .. table.concat(t, ', ') .. ']' end
-local report = table.concat({
-  '{',
-  ' "frames": ' .. jnum(total) .. ',',
-  ' "final_frame_count": ' .. jnum(acks) .. ',',
-  ' "frames_png": ' .. jnum(frames_written) .. ',',
-  ' "weapon_switches": ' .. jnum(switches) .. ',',
-  ' "shots": {"pump": ' .. jnum(shots[1]) .. ', "ak": ' .. jnum(shots[2]) ..
-      ', "smg": ' .. jnum(shots[3]) .. '},',
-  ' "total_shots_counter": ' .. jnum(rd(R.shots_total)) .. ',',
-  ' "hits": ' .. jnum(rd(R.hits_total)) .. ',',
-  -- hud_dirty is cleared inside the frame that sets it, so an edge count here is
-  -- not a redraw count; hud_queue_peak_bytes is the real HUD activity measure.
-  ' "hud_dirty_edges_observed": ' .. jnum(#hud_events) .. ',',
-  ' "hud_columns_covered": ' .. jnum(#hud_cols) .. ',',
-  ' "hud_queue_peak_bytes": ' .. jnum(hud_queue_peak) .. ',',
-  ' "dry_clicks": ' .. jnum(rd(R.dry_clicks)) .. ',',
-  ' "oam_max_sprites_per_scanline": ' .. jnum(max_line_all) .. ',',
-  ' "apu_writes_logged": ' .. jnum(#apu_lines - 1) .. ',',
-  ' "lag_frames": ' .. jnum(lag_prev or 0) .. ',',
-  ' "perf_rows": ' .. jnum(perf_rows) .. ',',
-  ' "ppu_writes": ' .. jnum(ppu_writes_total) .. ',',
-  ' "ppu_writes_outside_vblank": ' .. jnum(ppu_writes_outside) .. ',',
-  ' "ppuaddr_writes": ' .. jnum(ppuaddr_seen) .. ',',
-  ' "dummy_hp_remaining": ' .. jarr({jnum(rd(R.TG_HP)), jnum(rd(R.TG_HP + 1)),
-                                     jnum(rd(R.TG_HP + 2))}) .. ',',
-  ' "final_weapon": ' .. jnum(rd(R.cur_weapon)) .. ',',
-  ' "final_ammo": ' .. jarr({jnum(rd(R.wpn_ammo_pump)), jnum(rd(R.wpn_ammo_ak)),
-                             jnum(rd(R.wpn_ammo_smg))}) .. ',',
-  ' "events": [' .. table.concat(events, ', ') .. '],',
-  ' "phases": {' .. table.concat(ph, ', ') .. '}',
-  '}',
-}, '\n') .. '\n'
+local ap = io.open(ev("apu_trace.csv"), "wb")
+if ap then ap:write(table.concat(apu, "\n") .. "\n"); ap:close() end
 
-write_perf()
-do
-  local pf = io.open(EVID .. "/ppu_writes.csv", "wb")
-  if pf then pf:write(table.concat(ppu_writes, "\n") .. "\n") pf:close() end
+local om = io.open(ev("oam_audit.csv"), "wb")
+if om then om:write(table.concat(oam, "\n") .. "\n"); om:close() end
+
+local shooters = 0
+for _, v in ipairs(shots) do shooters = shooters + v end
+
+local rep = io.open(ev("proof_report.json"), "wb")
+if rep then
+  rep:write(string.format([[{
+  "rom_mode": "%s",
+  "frames": %d,
+  "frame_samples": %d,
+  "weapon_switches": %d,
+  "shots": {"shotgun": %d, "ak47": %d, "smg": %d, "total": %d},
+  "ammo_left": {"shotgun": %d, "ak47": %d, "smg": %d},
+  "recoil_frames": %d,
+  "hud_refreshes": %d,
+  "sprites_max_per_scanline": %d,
+  "world_number": %d,
+  "area_number": %d,
+  "game_engine_subroutine": %d,
+  "events": [%s]
+}
+]],
+    ROM_MODE, frames(), #frame_times, switches,
+    shots[1], shots[2], shots[3], shooters,
+    shotgun_ammo(), ak_ammo(), smg_ammo(),
+    recoil_frames, hud_writes, worst_all,
+    rd(ENGINE.worldNumber) + 1, rd(ENGINE.areaNumber) + 1, rd(ENGINE.gameSub),
+    table.concat(events, ",")))
+  rep:close()
 end
-log(string.format("PROOF ppu writes=%d outside_window=%d ppuaddr_writes=%d probe=%s",
-    ppu_writes_total, ppu_writes_outside, ppuaddr_seen, tostring(ppu_probe_on)))
-log("PROOF perf rows=" .. tostring(perf_rows) .. " lag_total=" .. tostring(rd(R.frame_count)))
-local rf = io.open(ev("proof_report.json"), "wb")
-rf:write(report)
-rf:close()
-log("PROOF report: " .. report)
-if LOGF then LOGF:close() end
-os.exit(0)
+
+log(string.format(
+  "PROOF done frames=%d samples=%d switches=%d shots=%d sprites_max=%d",
+  frames(), #frame_times, switches, shooters, worst_all))
+if LOG then LOG:close() end

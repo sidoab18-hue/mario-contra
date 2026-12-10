@@ -1,14 +1,13 @@
-name: build-rom
+name: build-rom (synthetic - disabled)
+# This pipeline builds the previous synthetic ROM. It is kept for reference and
+# is no longer triggered automatically: the deliverable is now the patch on the
+# real cartridge ROM, built by .github/workflows/smb-build.yml.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
     inputs:
-      reference_url:
-        description: 'Google Drive reference ROM (Super Mario Bros.) to pull + verify in CI'
+      note:
+        description: 'runs the old synthetic build'
         required: false
-        default: 'https://drive.google.com/file/d/1qi81jXoqxIVieMXm_wk5LfubigSzdphS/view'
 env:
   ROM: build/mario-contra.nes
 jobs:
