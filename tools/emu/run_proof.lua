@@ -274,16 +274,15 @@ while frames() < TOTAL do
   local w = rd(F.weapon)
   if w ~= prev_weapon then
     switches = switches + 1
-    events[#events + 1] = string.format(
-      '{"frame":%d,"event":"switch","weapon":%d}', f, w)
+    events[#events + 1] = { frame = f, event = "switch", weapon = w }
     prev_weapon = w
   end
   local a = { shotgun_ammo(), ak_ammo(), smg_ammo() }
   for i = 1, 3 do
     if a[i] < last_ammo[i] then
       shots[i] = shots[i] + (last_ammo[i] - a[i])
-      events[#events + 1] = string.format(
-        '{"frame":%d,"event":"fire","weapon":%d,"ammo_left":%d}', f, i - 1, a[i])
+      events[#events + 1] = { frame = f, event = "fire", weapon = i - 1,
+                              ammo_left = a[i] }
     end
     last_ammo[i] = a[i]
   end
@@ -343,60 +342,69 @@ local function cpu_word(a)
 end
 local live_reset = cpu_word(0xFFFC)
 
-local probe = io.open(ev("boot_probe.json"), "wb")
-if probe then
-  probe:write(string.format([[{
-  "frames": %d,
-  "engine_max": %d,
-  "engine_sub": [%s],
-  "lag_frames": %d,
-  "world_number": %d,
-  "area_number": %d,
-  "player_x": %d,
-  "colours": %d,
-  "rom_mode": "%s",
-  "live_reset_vector": %d,
-  "mod_ticks": %d
-}
-]], frames(), engine_max,
-    (function() local t = {} for i, v in ipairs(engine_hist) do t[i] = tostring(v) end
-       return table.concat(t, ",") end)(),
-    emu.lagcount() - lag_start,
-    rd(ENGINE.worldNumber) + 1, rd(ENGINE.areaNumber) + 1,
-    rd(ENGINE.playerX), colour_count(), ROM_MODE, live_reset, mod_ticks))
-  probe:close()
+local function num(x) local n = tonumber(x); if n == nil then return 0 end return n end
+
+local function write_json(path, tbl)
+  -- tiny serialiser: no string.format argument counting to get wrong
+  local function enc(v)
+    local t = type(v)
+    if t == "number" then return string.format("%.0f", v) end
+    if t == "boolean" then return v and "true" or "false" end
+    if t == "table" then
+      local arr = #v > 0
+      local out = {}
+      if arr then
+        for i = 1, #v do out[i] = enc(v[i]) end
+        return "[" .. table.concat(out, ",") .. "]"
+      end
+      for k, val in pairs(v) do
+        out[#out + 1] = '"' .. tostring(k) .. '":' .. enc(val)
+      end
+      return "{" .. table.concat(out, ",") .. "}"
+    end
+    return '"' .. tostring(v) .. '"'
+  end
+  local ok, text = pcall(enc, tbl)
+  if not ok then text = '{"error":"serialiser failed"}' end
+  local fh = io.open(path, "wb")
+  if fh then fh:write(text .. "\n"); fh:close(); return true end
+  return false
 end
 
-local rep = io.open(ev("proof_report.json"), "wb")
-if rep then
-  rep:write(string.format([[{
-  "rom_mode": "%s",
-  "live_reset_vector": %d,
-  "frames": %d,
-  "frame_samples": %d,
-  "weapon_switches": %d,
-  "shots": {"shotgun": %d, "ak47": %d, "smg": %d, "total": %d},
-  "ammo_left": {"shotgun": %d, "ak47": %d, "smg": %d},
-  "recoil_frames": %d,
-  "hud_refreshes": %d,
-  "lag_frames": %d,
-  "screenshots_failed": %d,
-  "sprites_max_per_scanline": %d,
-  "world_number": %d,
-  "area_number": %d,
-  "game_engine_subroutine": %d,
-  "events": [%s]
-}
-]],
-    ROM_MODE, frames(), #frame_times, switches,
-    shots[1], shots[2], shots[3], shooters,
-    shotgun_ammo(), ak_ammo(), smg_ammo(),
-    recoil_frames, hud_writes, worst_all,
-    emu.lagcount() - lag_start, shots_failed,
-    rd(ENGINE.worldNumber) + 1, rd(ENGINE.areaNumber) + 1, rd(ENGINE.gameSub),
-    table.concat(events, ",")))
-  rep:close()
-end
+write_json(ev("boot_probe.json"), {
+  frames = num(frames()),
+  engine_max = num(engine_max),
+  engine_sub = engine_hist,
+  lag_frames = num(emu.lagcount() - lag_start),
+  world_number = num(rd(ENGINE.worldNumber) + 1),
+  area_number = num(rd(ENGINE.areaNumber) + 1),
+  player_x = num(rd(ENGINE.playerX)),
+  colours = num(colour_count()),
+  rom_mode = ROM_MODE,
+  live_reset_vector = num(live_reset),
+  mod_ticks = num(mod_ticks),
+})
+
+write_json(ev("proof_report.json"), {
+  rom_mode = ROM_MODE,
+  live_reset_vector = num(live_reset),
+  frames = num(frames()),
+  frame_samples = num(#frame_times),
+  weapon_switches = num(switches),
+  shots = { shotgun = num(shots[1]), ak47 = num(shots[2]), smg = num(shots[3]),
+            total = num(shooters) },
+  ammo_left = { shotgun = num(shotgun_ammo()), ak47 = num(ak_ammo()),
+                smg = num(smg_ammo()) },
+  recoil_frames = num(recoil_frames),
+  hud_refreshes = num(hud_writes),
+  lag_frames = num(emu.lagcount() - lag_start),
+  screenshots_failed = num(shots_failed),
+  sprites_max_per_scanline = num(worst_all),
+  world_number = num(rd(ENGINE.worldNumber) + 1),
+  area_number = num(rd(ENGINE.areaNumber) + 1),
+  game_engine_subroutine = num(rd(ENGINE.gameSub)),
+  events = events,
+})
 
 log(string.format(
   "PROOF live reset vector as the CPU sees it: $%04X", live_reset))

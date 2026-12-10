@@ -200,8 +200,9 @@ jobs:
           print('\n### mario-contra-smb proof\n')
           if os.path.exists('evidence/fps_report.md'):
               print(open('evidence/fps_report.md').read())
-          if os.path.exists('evidence/proof_report.json'):
-              r = json.load(open('evidence/proof_report.json'))
+          p = 'evidence/proof_report.json'
+          if os.path.exists(p) and os.path.getsize(p) > 0:
+              r = json.load(open(p))
               print(f"- frames played: **{r['frames']}**")
               print(f"- weapon switches: **{r['weapon_switches']}**")
               s = r['shots']
