@@ -67,7 +67,7 @@ def header_of(data: bytes) -> dict:
     }
 
 
-def expected_header(prg_bytes: int, chr_bytes: int) -> dict:
+def expected_header(prg_bytes: int, chr_bytes: int, mirroring: str = 'horizontal') -> dict:
     """The only header this image may carry: mapper 0, NES 2.0 when needed."""
     prg_banks = prg_bytes // 16384
     chr_banks = chr_bytes // 8192
@@ -77,9 +77,8 @@ def expected_header(prg_bytes: int, chr_bytes: int) -> dict:
         'chr_banks_8k': chr_banks,
         'chr_bytes': chr_bytes,
         'mapper': 0,
-        # the reference cartridge ships vertical mirroring (header byte 6 bit 0
-        # is set); the patch must keep exactly that
-        'mirroring': 'vertical',
+        # mirroring comes from the reference cartridge, never from an assumption
+        'mirroring': mirroring,
         # 2 PRG banks is expressible in plain iNES; anything larger needs NES 2.0
         'nes2': prg_banks > 2,
     }
@@ -103,7 +102,11 @@ def main() -> int:
 
     body = data[16:]
     prg_bytes = len(body) - CHR_SIZE if len(body) > CHR_SIZE else hdr['prg_bytes']
-    exp = expected_header(prg_bytes, CHR_SIZE)
+    ref_mirroring = 'horizontal'
+    if args.reference:
+        ref = open(args.reference, 'rb').read()
+        ref_mirroring = 'vertical' if (len(ref) > 6 and ref[6] & 1) else 'horizontal'
+    exp = expected_header(prg_bytes, CHR_SIZE, ref_mirroring)
 
     for key in ('prg_bytes', 'chr_bytes', 'mapper', 'mirroring', 'nes2'):
         if hdr[key] != exp[key]:
