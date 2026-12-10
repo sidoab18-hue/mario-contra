@@ -4,7 +4,9 @@
 ;   overlaps sprites or the play field. Writes go through a small
 ;   vblank queue (max 20 entries per frame) -> zero tearing.
 ; ============================================================
-HUD_ROW1_LO = $20            ; nametable row 1 low byte
+HUD_ROW1_LO = $40            ; nametable row 2 low byte: the band renders one
+                             ; row higher than it is written, so writing row 2 puts
+                             ; the glyphs on pixel rows 8-14, clear of the top edge
 
 ; ------------------------------------------------------------
 hud_draw_full:

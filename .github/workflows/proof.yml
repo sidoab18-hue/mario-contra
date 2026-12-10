@@ -104,6 +104,8 @@ jobs:
           python3 tools/checks/build_video.py
           --frames evidence/frames --audio evidence/audio/apu_full.wav
           --out evidence/video
+      - name: HUD pixel gate (the band must be fully on screen)
+        run: python3 tools/checks/check_hud_pixels.py
       - name: PPU write-window gate (HUD/nametable writes in vblank only)
         run: python3 tools/checks/check_ppu_writes.py
       - name: performance gate (lag frames, dropped frames, 1% low)
@@ -126,6 +128,8 @@ jobs:
             evidence/session.log
             evidence/timeline.csv
             evidence/frame_times.csv
+            evidence/hud_pixels.json
+            evidence/hud_pixels.md
             evidence/ppu_writes.csv
             evidence/ppu_writes.json
             evidence/ppu_writes.md
