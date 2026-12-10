@@ -31,6 +31,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--report', default='evidence/boot_probe.json')
     ap.add_argument('--frames-dir', default='evidence/frames')
+    # the control run plays the UNPATCHED cartridge: it has no mod bank, so the
+    # "the mod reached the CPU" check does not apply to it. Every other check does,
+    # which is what makes the control meaningful: the same harness must see the
+    # same cartridge boot.
+    ap.add_argument('--allow-no-mod', action='store_true')
     args = ap.parse_args()
 
     if not os.path.exists(args.report):
@@ -50,10 +55,20 @@ def main() -> int:
     player_x = r.get('player_x', 0)
     colours = r.get('colours', 0)
     ticks = r.get('mod_ticks', 0)
+    live_reset = r.get('live_reset_vector', 0)
+    print(f'reset vector as the CPU sees it at runtime: ${live_reset:04X}')
 
     print(f'boot probe: {frames} frames, engine reached {reached}, '
           f'lag {lag_frames}/{frames}, world {world} area {area}, '
           f'player X {player_x}, colours {colours}, mod ticks {ticks}')
+
+    # 0. the mapped bank must be the cartridge: its reset vector points at $8000
+    #    (the cartridge's Start). If the board is showing the mod bank instead,
+    #    this reads the padding and the image cannot boot. This is the check that
+    #    catches a wrong bank layout, which no file-level check can see.
+    if live_reset not in (0x8000, 0x8082):
+        fails.append(f'the CPU is not running the cartridge: the reset vector in '
+                     f'the mapped bank reads ${live_reset:04X}, not $8000')
 
     # 1. the cartridge's boot sequence must have run
     if reached < 0x10:
@@ -71,7 +86,9 @@ def main() -> int:
         fails.append(f'the screen shows only {colours} colours: the PPU is not '
                      f'rendering the game')
     # 5. the mod bank really is reachable through the switcher
-    if ticks <= 0:
+    if args.allow_no_mod:
+        print('boot probe: no mod in this image, skipping the mod-bank check')
+    elif ticks <= 0:
         fails.append('the mod bank never ran: the bank switch did not reach '
                      'MC_Tick, so none of the weapon code is live')
 

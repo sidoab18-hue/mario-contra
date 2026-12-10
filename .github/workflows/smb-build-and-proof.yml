@@ -140,6 +140,28 @@ jobs:
           fi
           cat evidence/proof_report.json
 
+      - name: emulator control run (the UNPATCHED cartridge)
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          mkdir -p evidence_control
+          set +e
+          export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+          export SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11
+          MC_EVIDENCE="$PWD/evidence_control" MC_ROM_MODE=original MC_FRAMES=540 \
+          timeout 600 xvfb-run -a -s "-screen 0 640x480x24" fceux \
+            --loadlua "$PWD/tools/emu/run_proof.lua" \
+            "$PWD/build/original.nes" > emu_control.log 2>&1
+          echo "control fceux exit=$?"
+          cat evidence_control/session.log 2>/dev/null | tail -12
+          cat evidence_control/boot_probe.json 2>/dev/null
+
+      - name: boot gate on the control run (the harness itself must see a boot)
+        continue-on-error: true
+        run: |
+          python3 tools/checks/check_boot.py --report evidence_control/boot_probe.json \
+            --allow-no-mod
+
       # The byte-level gates cannot see which bank the CPU executes. This one can.
       - name: boot gate (the image starts, plays, and reaches the mod bank)
         run: |
@@ -206,5 +228,6 @@ jobs:
             evidence/apu_trace.csv
             evidence/proof_report.json
             evidence/boot_probe.json
+            evidence_control
             evidence/session.log
             emu.log

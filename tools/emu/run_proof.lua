@@ -294,9 +294,13 @@ while frames() < TOTAL do
   local es = rd(ENGINE.gameSub)
   if es > engine_max then engine_max = es end
   if f % 30 == 0 then engine_hist[#engine_hist + 1] = es end
-  local tk = rd(F.initFlag) + rd(F.weapon)
-  if prev_tick ~= nil and tk ~= prev_tick then mod_ticks = mod_ticks + 1 end
-  prev_tick = tk
+  if ROM_MODE ~= "original" then
+    local tk = rd(F.initFlag) + rd(F.weapon)
+    if prev_tick ~= nil and tk ~= prev_tick then mod_ticks = mod_ticks + 1 end
+    prev_tick = tk
+  else
+    mod_ticks = -1  -- no mod in this image; the gate skips this check
+  end
 
   local hd = rd(F.hudDirty)
   if hd == 1 and hud_prev ~= 1 then hud_writes = hud_writes + 1 end
@@ -334,6 +338,11 @@ if om then om:write(table.concat(oam, "\n") .. "\n"); om:close() end
 local shooters = 0
 for _, v in ipairs(shots) do shooters = shooters + v end
 
+local function cpu_word(a)
+  return rd(a) + rd(a + 1) * 256
+end
+local live_reset = cpu_word(0xFFFC)
+
 local probe = io.open(ev("boot_probe.json"), "wb")
 if probe then
   probe:write(string.format([[{
@@ -345,6 +354,8 @@ if probe then
   "area_number": %d,
   "player_x": %d,
   "colours": %d,
+  "rom_mode": "%s",
+  "live_reset_vector": %d,
   "mod_ticks": %d
 }
 ]], frames(), engine_max,
@@ -352,7 +363,7 @@ if probe then
        return table.concat(t, ",") end)(),
     emu.lagcount() - lag_start,
     rd(ENGINE.worldNumber) + 1, rd(ENGINE.areaNumber) + 1,
-    rd(ENGINE.playerX), colour_count(), mod_ticks))
+    rd(ENGINE.playerX), colour_count(), ROM_MODE, live_reset, mod_ticks))
   probe:close()
 end
 
@@ -360,6 +371,7 @@ local rep = io.open(ev("proof_report.json"), "wb")
 if rep then
   rep:write(string.format([[{
   "rom_mode": "%s",
+  "live_reset_vector": %d,
   "frames": %d,
   "frame_samples": %d,
   "weapon_switches": %d,
@@ -386,6 +398,8 @@ if rep then
   rep:close()
 end
 
+log(string.format(
+  "PROOF live reset vector as the CPU sees it: $%04X", live_reset))
 log(string.format(
   "PROOF done frames=%d samples=%d switches=%d shots=%d sprites_max=%d lag=%d shots_failed=%d",
   frames(), #frame_times, switches, shooters, worst_all,
