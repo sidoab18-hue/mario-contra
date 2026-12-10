@@ -16,7 +16,11 @@ jobs:
         with: {python-version: '3.12'}
       - name: install the toolchain (asm6f, fceux, ffmpeg) inside the runner
         timeout-minutes: 18
-        run: bash tools/ci/install_toolchain.sh
+        run: |
+          bash tools/ci/install_toolchain.sh
+          # Pillow is needed by the HUD pixel gate, which measures the rendered
+          # PNGs instead of trusting their file names.
+          python3 -m pip install --quiet --disable-pip-version-check pillow
       - name: build assets + ROM
         timeout-minutes: 8
         run: |
