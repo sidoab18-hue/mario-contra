@@ -57,10 +57,14 @@ phase "build asm6 from source"
 ASM=/opt/asm6/asm6
 if [ ! -x "$ASM" ]; then
   WORK=$(mktemp -d)
-  timeout 120 curl -fsSL --retry 3 -o "$WORK/asm6.c" \
-    https://raw.githubusercontent.com/parasyte/asm6/master/asm6.c || \
-  timeout 120 curl -fsSL --retry 3 -o "$WORK/asm6.c" \
-    https://raw.githubusercontent.com/freem/asm6f/master/asm6f.c
+  ok=0
+  for url in \
+      https://raw.githubusercontent.com/parasyte/asm6/master/asm6.c \
+      https://raw.githubusercontent.com/freem/asm6f/master/asm6f.c ; do
+    if timeout 120 curl -fsSL --retry 3 -o "$WORK/asm6.c" "$url"; then ok=1; break; fi
+    echo "  (could not fetch $url)"
+  done
+  [ "$ok" = 1 ] || { echo "::error::cannot fetch the assembler source"; exit 1; }
   gcc -O2 -w -o "$WORK/asm6" "$WORK/asm6.c"
   sudo install -d -m 0755 /opt/asm6
   sudo install -m 0755 "$WORK/asm6" "$ASM"

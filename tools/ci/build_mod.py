@@ -43,7 +43,27 @@ import subprocess
 import sys
 import tempfile
 
-ASM = os.environ.get('ASM6F', '/opt/asm6f/asm6f')
+def find_assembler() -> str:
+    """Locate the 6502 assembler the CI installed, without hard-coding one path.
+
+    The workflow builds asm6 into /opt/asm6/asm6; older runs used asm6f. A local
+    checkout may have either. The first executable wins, and the error message
+    names every path that was tried so a misconfigured runner is obvious.
+    """
+    tried = []
+    candidates = [os.environ.get('ASM6F'), os.environ.get('ASM')]
+    candidates += ['/opt/asm6/asm6', '/opt/asm6f/asm6f', './asm6',
+                   './asm6f', '/home/user/smbwork/asm6f']
+    for c in candidates:
+        if not c:
+            continue
+        tried.append(c)
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            return os.path.abspath(c)
+    sys.exit('FATAL: no assembler found; tried ' + ', '.join(tried))
+
+
+ASM = find_assembler()
 PRG_BANK = 16384
 CHR_SIZE = 8192
 
