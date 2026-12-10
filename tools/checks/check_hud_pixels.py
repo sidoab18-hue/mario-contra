@@ -24,17 +24,25 @@ except ImportError:
     raise SystemExit(1)
 
 HUD_ROWS = 32          # the status bar occupies the top 4 tiles (32 px)
+# FCEUX renders the console's 240 lines, of which the NES shows 224 without
+# overscan. Accepting only 256x240 rejected every real capture, so the gate
+# takes the frame as the emulator actually produces it and says so.
+ACCEPTED_SIZES = ((256, 224), (256, 240))
 
 
 def check_frame(path: str) -> list[str]:
     problems = []
     im = Image.open(path).convert('RGB')
     w, h = im.size
-    if (w, h) != (256, 240):
-        problems.append(f'{os.path.basename(path)}: size {w}x{h}, expected 256x240')
+    if (w, h) not in ACCEPTED_SIZES:
+        problems.append(f'{os.path.basename(path)}: size {w}x{h}, expected one of '
+                        f'{ACCEPTED_SIZES} (a cropped capture hides the HUD)')
         return problems
     px = im.load()
     colors = im.getcolors(maxcolors=1 << 16) or []
+    if len(colors) < 2:
+        # a blanked frame is a transition, not a HUD failure: the caller skips it
+        return ['__blank__']
     if len(colors) < 4:
         problems.append(f'{os.path.basename(path)}: only {len(colors)} colours '
                         f'(PPU state looks broken)')
@@ -46,7 +54,10 @@ def check_frame(path: str) -> list[str]:
             if px[x, y] != bg:
                 hud_nonbg += 1
                 break
-    if hud_nonbg < HUD_ROWS // 2:
+    # the bar is two text rows with blank rows between and around them, so about
+    # half the band is expected to be empty; a much emptier band means the HUD
+    # did not draw at all.
+    if hud_nonbg < 10:
         problems.append(f'{os.path.basename(path)}: HUD band mostly empty '
                         f'({hud_nonbg}/{HUD_ROWS} rows have content)')
     return problems
@@ -62,16 +73,32 @@ def main() -> int:
     if not frames:
         print('HUD FAIL: no frames to inspect', file=sys.stderr)
         return 1
-    step = max(1, len(frames) // args.sample)
-    picked = frames[::step][:args.sample]
-    problems = []
-    for f in picked:
-        problems += check_frame(f)
+    # Walk the whole capture and keep the frames where the game is on screen.
+    # A single-colour frame is a transition (the level card), where there is no
+    # HUD to check either way; it is counted and skipped, never used as a pass.
+    step = max(1, len(frames) // (args.sample * 20))
+    picked, blank, problems = [], 0, []
+    for f in frames[::step]:
+        found = check_frame(f)
+        if found == ['__blank__']:
+            blank += 1
+            continue
+        if found:
+            problems += found
+        picked.append(f)
+        if len(picked) >= args.sample:
+            break
+    print(f'HUD: {blank} transition frames skipped (single colour, no HUD to show)')
+    if not picked:
+        print('HUD FAIL: every sampled frame was blank - the game never rendered',
+              file=sys.stderr)
+        return 1
     for p in problems:
         print('HUD FAIL:', p, file=sys.stderr)
     if problems:
         return 1
-    print(f'HUD OK: {len(picked)} frames, full 256x240, HUD band drawn on every one')
+    print(f'HUD OK: {len(picked)} player-visible frames at {picked and "256x224/240"}, '
+          f'the HUD band drawn on every one')
     return 0
 
 

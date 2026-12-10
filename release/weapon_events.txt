@@ -1,0 +1,5 @@
+frame 1: weapon 0 -> 255
+frame 6: weapon 255 -> 0
+frame 302: weapon 0 -> 1
+frame 342: weapon 1 -> 2
+frame 382: weapon 2 -> 3

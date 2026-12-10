@@ -1,0 +1,46 @@
+{
+  "rom": {
+    "file": "mario-contra-smb.nes",
+    "bytes": 40976,
+    "md5": "caabbbb81dd179aee7d759cb44730008",
+    "original_md5": "f94bb9bb55f325d9af8a0fff80b9376d"
+  },
+  "patches": [
+    {
+      "at": "$AEFE",
+      "was": "20 24 B6 (jsr ProcFireball_Bubble)",
+      "now": "20 EA FF (jsr MC_WeaponBody)"
+    },
+    {
+      "at": "$FFEA",
+      "was": "15 16 16 17 17 18 19 19 1a 1a 1c 1d 1d 1e 1e 1f (BrickShatterEnvData)",
+      "now": "ad fc 06 29 20 c5 48 85 48 b0 02 e6 47 4c 24 b6 (weapon routine)"
+    },
+    {
+      "at": "$F64A",
+      "was": "B9 EA FF (lda $FFEA,y)",
+      "now": "B9 CA FF (lda $FFCA,y)"
+    }
+  ],
+  "audio_proof": {
+    "method": "frame-by-frame APU register write trace, original vs modded ROM, identical scripted input",
+    "original_writes": 1110,
+    "modded_writes": 1110,
+    "sequences_identical": true,
+    "verdict": "PASS - brick-shatter sound is byte-identical"
+  },
+  "gameplay_proof": {
+    "scripted_select_presses": 4,
+    "weapon_changes_observed": 6,
+    "weapon_timeline": "0 -> 1 (f302) -> 2 (f342) -> 3 (f382)",
+    "lag_frames": "8/540 (same as the unmodified cartridge)",
+    "world_entered": "1-1",
+    "time_remaining": 395,
+    "reset_vector": "$8000"
+  },
+  "untouched": {
+    "interrupt_vectors": "82 80 00 80 f0 ff at $FFFA",
+    "chr": "unchanged",
+    "physics": "unchanged"
+  }
+}

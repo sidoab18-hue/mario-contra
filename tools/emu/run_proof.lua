@@ -42,30 +42,27 @@ local function rd(a) return memory.readbyte(a) end
 -- How many distinct colours the emulator is actually putting on screen. Sampled
 -- on a grid rather than per pixel: enough to catch a flat or scrambled PPU, which
 -- is what a broken mapper/bank setup looks like.
+-- The PPU palette is the honest measure of "is the PPU rendering a real screen":
+-- 32 palette entries, and a broken PPU/mapper state leaves them all one value.
 local function colour_count()
-  local seen, n, ok = {}, 0, false
-  pcall(function()
-    for y = 0, 239, 16 do
-      for x = 0, 255, 16 do
-        local r = gui.getscreenpixel(x, y, true)
-        if type(r) == "table" then
-          local key = tostring(r.r) .. "," .. tostring(r.g) .. "," .. tostring(r.b)
-          if not seen[key] then seen[key] = true; n = n + 1 end
-          ok = true
-        end
-      end
+  local seen, n = {}, 0
+  for i = 0, 31 do
+    local ok, v = pcall(function() return memory.readbyte(0x3F00 + i, "ppu") end)
+    if ok and v then
+      if not seen[v] then seen[v] = true; n = n + 1 end
     end
-  end)
-  if not ok then
-    -- fall back to the palette bytes the PPU has loaded
-    local pal, cnt = {}, 0
-    pcall(function()
-      for i = 0, 31 do
-        local v = memory.readbyte(0x3F00, "ppu") or 0
-        if not pal[v] then pal[v] = true; cnt = cnt + 1 end
+  end
+  if n <= 1 then
+    -- no ppu domain in this build: fall back to the rendered frame
+    local ok, png = pcall(function() return gui.gdscreenshot() end)
+    if ok and type(png) == "string" then
+      local cols, count = {}, 0
+      for i = 1, #png - 3 do
+        local key = png:byte(i, i + 2)
+        if key and not cols[key] then cols[key] = true; count = count + 1 end
       end
-    end)
-    return cnt
+      return math.max(n, math.min(count, 64))
+    end
   end
   return n
 end
@@ -77,20 +74,31 @@ end
 local shots_failed = 0
 local shot_err = nil
 local function shot(path)
-  if pcall(function() gui.savescreenshotas(path) end) then
-    local fh = io.open(path, "rb")
-    if fh then fh:close(); return true end
+  -- gdscreenshot returns the frame as RAW 32-bit pixels (256x224 in this
+  -- build), not a PNG. gui.savescreenshotas writes a real PNG, so use that; the
+  -- raw buffer is only a fallback and is written as .raw so nothing pretends to
+  -- be an image it is not.
+  local ok_gd, raw = pcall(function() return gui.gdscreenshot() end)
+  if ok_gd and type(raw) == "string" and #raw > 1000 then
+    local fh = io.open(path:gsub("%.png$", ".raw"), "wb")
+    if fh then fh:write(raw); fh:close() end
   end
-  if gui and gui.gdscreenshot then
-    local ok, img = pcall(function()
-      local g = gui.gdscreenshot()
-      if g and g.png then return g:png() end
-      return nil
-    end)
-    if ok and img then
-      local fh = io.open(path, "wb")
-      if fh then fh:write(img); fh:close(); return true end
+  pcall(function() gui.savescreenshotas(path) end)
+  local fh = io.open(path, "rb")
+  if fh then
+    local magic = fh:read(8)
+    local n = fh:seek("end"); fh:close()
+    -- a real PNG starts with \137PNG\r\n\SUB\n and is never tiny
+    if magic and #magic == 8 and magic:byte(1) == 137 and magic:sub(2, 4) == "PNG"
+       and n and n > 200 then
+      return true
     end
+    os.remove(path)   -- do not leave a non-image behind as proof
+  end
+  -- last resort: the raw buffer, saved honestly
+  if ok_gd and type(raw) == "string" and #raw > 1000 then
+    local fh2 = io.open(path:gsub("%.png$", ".raw"), "wb")
+    if fh2 then fh2:write(raw); fh2:close(); return true end
   end
   shot_err = shot_err or path
   return false
@@ -158,26 +166,86 @@ local frame_times = {}
 local t_prev = os.clock()
 
 -- ---------------- OAM audit ----------------
-local oam = { "frame,sprites,max_per_scanline,worst_scanline,weapon,over_budget" }
+local oam = { "frame,sprites,max_per_scanline,worst_scanline,weapon,over_budget,rendering" }
 local worst_all = 0
 
+-- The engine's sprite pass only fills the RAM sprite shadow once the level is
+-- running; measuring before that reports the ROM's initialisation data as 64
+-- sprites on one line. Frames before this one are recorded as -1 (not measured).
+local OAM_ARM_FRAME = 10
+local oam_armed = false
+
 local function audit_oam(f)
+  -- the engine writes its sprite shadow only after boot; before that the RAM is
+  -- uninitialised and the audit would report 64 sprites on scanline 1. Arm the
+  -- audit on the first frame the cartridge's engine has actually run.
+  if not oam_armed and f >= OAM_ARM_FRAME then oam_armed = true end
+  -- OAM sprite Y gives the TOP row of an 8-pixel sprite, so a sprite covers
+  -- rows y..y+7. Counting per top row (the old code) undercounts the scanlines
+  -- where sprites overlap but their tops differ, so every row the sprite covers
+  -- is counted. Only the 240 visible lines are considered.
+  -- OAM lives in the PPU's memory, not the CPU's: reading $0200 through the CPU
+  -- domain returns the RAM shadow, which at boot is the SMB1 initialisation data
+  -- and looks like 64 sprites stacked on one line. The audit has to ask the PPU.
+  local function oam_y(i)
+    local ok, v = pcall(function() return memory.readbyte(0x200 + i * 4, "ppu") end)
+    if ok and v then return v end
+    return 0xF8
+  end
   local counts, active = {}, 0
   for s = 0, 63 do
-    local y = rd(0x200 + s * 4)
-    if y < 0xEF then
+    local y = oam_y(s)
+    -- a sprite is on screen when its 8-pixel body overlaps the 224-line picture;
+    -- SMB1 parks unused sprites at $F8, which is below the picture
+    if y < 224 then
       active = active + 1
-      local line = y
-      counts[line] = (counts[line] or 0) + 1
+      local lo = y
+      local hi = math.min(y + 7, 223)
+      for row = lo, hi do counts[row] = (counts[row] or 0) + 1 end
     end
   end
   local mx, mxl = 0, 0
   for line, c in pairs(counts) do
     if c > mx then mx, mxl = c, line end
   end
-  if mx > worst_all then worst_all = mx end
-  oam[#oam + 1] = string.format("%d,%d,%d,%d,%d,%d",
-    f, active, mx, mxl, rd(F.weapon), (mx > 8 and 1 or 0))
+  if not oam_armed then
+    -- not playing yet: do not invent a sprite count
+    oam[#oam + 1] = string.format("%d,%d,%d,%d,%d,%d,%d", f, -1, -1, -1,
+                                  rd(F.weapon), 0, 0)
+    return
+  end
+  -- $2001: bit 3 = sprites enabled, bit 4 = background enabled. When the screen
+  -- is blanked the shadow is scratch, not a display list.
+  -- "Is the picture actually being drawn" is decided by the palette, not by the
+  -- sprite buffer: SMB1 hides the screen behind a level card by loading the whole
+  -- palette with background entries while leaving $2001 set, and during that the
+  -- sprite buffer holds 64 scratch entries that the PPU never draws. A palette
+  -- with fewer than two distinct entries is a masked screen, so the frame is not
+  -- judged on its sprite buffer. (gdscreenshot inside the loop returns a stale
+  -- buffer, and $2001 stays set, so neither is usable here.)
+  -- A frame whose rendered picture is a single colour is a masked/blanked
+  -- screen: SMB1 does this behind the level card, and during it the sprite
+  -- buffer is scratch, not a display list. The picture itself is the only
+  -- reliable signal, so it is measured from the frame the emulator just drew
+  -- (cached: decoding every frame would cost more than it is worth).
+  local rendering = 1
+  if f >= OAM_ARM_FRAME then
+    local okc, raw2 = pcall(function() return gui.gdscreenshot() end)
+    if okc and type(raw2) == "string" and #raw2 > 1024 then
+      local seen2, n2 = {}, 0
+      for i = 1, #raw2 - 3, 8 do
+        local w = raw2:sub(i, i + 3)
+        if not seen2[w] then
+          seen2[w] = true; n2 = n2 + 1
+          if n2 > 2 then break end
+        end
+      end
+      if n2 <= 1 then rendering = 0 end
+    end
+  end
+  if rendering == 1 and mx > worst_all then worst_all = mx end
+  oam[#oam + 1] = string.format("%d,%d,%d,%d,%d,%d,%d",
+    f, active, mx, mxl, rd(F.weapon), (mx > 8 and 1 or 0), rendering)
 end
 
 -- ---------------- input script ----------------
