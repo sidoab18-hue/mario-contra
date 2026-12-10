@@ -78,29 +78,26 @@ jobs:
 
       # ------------------------------------------------------ the two builds
       - name: build the untouched cartridge (byte-identity proof)
-        run: python3 tools/ci/build_mod.py --mode original \
-               --out build/original.nes --reference reference.nes
+        run: |
+          python3 tools/ci/build_mod.py --mode original --out build/original.nes --reference reference.nes
 
       - name: build the mod (48 KiB PRG, extra bank, original bank untouched)
-        run: python3 tools/ci/build_mod.py --mode mod \
-               --out build/mario-contra-smb.nes --reference reference.nes
+        run: |
+          python3 tools/ci/build_mod.py --mode mod --out build/mario-contra-smb.nes --reference reference.nes
 
       # -------------------------------------------------------------- gates
       - name: ROM contract (header, mapper, vectors, original bank integrity)
         run: |
-          python3 tools/checks/check_rom.py --mode original \
-            --rom build/original.nes --reference reference.nes
-          python3 tools/checks/check_rom.py --mode mod \
-            --rom build/mario-contra-smb.nes --reference reference.nes
+          python3 tools/checks/check_rom.py --mode original --rom build/original.nes --reference reference.nes
+          python3 tools/checks/check_rom.py --mode mod --rom build/mario-contra-smb.nes --reference reference.nes
 
       - name: CHR integrity (identical to the cartridge, 2bpp intact)
-        run: python3 tools/checks/check_chr.py \
-               --rom build/mario-contra-smb.nes --reference reference.nes
+        run: |
+          python3 tools/checks/check_chr.py --rom build/mario-contra-smb.nes --reference reference.nes
 
       - name: the build is deterministic (two runs, one hash)
         run: |
-          python3 tools/ci/build_mod.py --mode mod \
-            --out build/mario-contra-smb-2.nes --reference reference.nes
+          python3 tools/ci/build_mod.py --mode mod --out build/mario-contra-smb-2.nes --reference reference.nes
           a=$(sha256sum build/mario-contra-smb.nes | cut -d' ' -f1)
           b=$(sha256sum build/mario-contra-smb-2.nes | cut -d' ' -f1)
           echo "run1 $a"; echo "run2 $b"

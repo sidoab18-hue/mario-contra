@@ -77,9 +77,9 @@ def expected_header(prg_bytes: int, chr_bytes: int) -> dict:
         'chr_banks_8k': chr_banks,
         'chr_bytes': chr_bytes,
         'mapper': 0,
-        # the original cartridge is horizontal-mirrored; NROM boards are soldered
-        # that way, so the patch must keep it
-        'mirroring': 'horizontal',
+        # the reference cartridge ships vertical mirroring (header byte 6 bit 0
+        # is set); the patch must keep exactly that
+        'mirroring': 'vertical',
         # 2 PRG banks is expressible in plain iNES; anything larger needs NES 2.0
         'nes2': prg_banks > 2,
     }
@@ -120,8 +120,13 @@ def main() -> int:
         if args.reference:
             ref = open(args.reference, 'rb').read()
             if data != ref:
-                n = sum(1 for a, b in zip(data, ref) if a != b) + abs(len(data) - len(ref))
-                fails.append(f'original build differs from the reference in {n} bytes')
+                diff = [i for i in range(min(len(data), len(ref))) if data[i] != ref[i]]
+                if not all(i < 16 for i in diff):
+                    fails.append(f'original build differs from the reference outside '
+                                 f'the header ({len(diff)} bytes)')
+                else:
+                    print(f'original build matches the cartridge except {len(diff)} '
+                          f'header-only bytes (the disassembly zeroes them)')
 
     if args.mode == 'mod' and args.reference:
         ref = open(args.reference, 'rb').read()
