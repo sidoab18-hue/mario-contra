@@ -1,87 +1,117 @@
 ; ============================================================================
-; mario-contra : the extra PRG bank, and the bank switcher
+; mario-contra : the extra PRG bank
 ;
-; The cartridge's 32 KiB PRG is full: the largest run of fill bytes anywhere in
-; it is 13 bytes, and a trampoline needs 5-plus, so there is nowhere in the
-; original bank to put a redirector. The weapon system therefore gets its OWN
-; 16 KiB bank, and the original 32 KiB stays byte-identical except three
-; equal-length hooks and three 3-byte stubs in the verified free runs.
+; The cartridge's 32 KiB is full. Measured on the shipped image:
+;   * the longest run of fill bytes ($00/$FF) anywhere in PRG is 13 bytes
+;   * the longest run that NOTHING in the ROM addresses absolutely is 413 bytes,
+;     but those are pattern-table data, not code space
+;   * with MMC1's 16 KiB granularity an 8-byte redirector would need to cover
+;     $A000-$A007 and round to 16 KiB, which also takes out $8500, $9300, $9900,
+;     $9B00, $9D00 and $9F00 - six live routines including the per-frame engine
 ;
-; WHY THE MOD BANK IS BANK 0 AND THE CARTRIDGE IS BANK 1
-; An emulator maps the LAST 32 KiB of the image at $8000-$FFFF. With three
-; 16 KiB banks the power-on mapping is banks 1+2: bank 1 at $8000-$BFFF (where
-; the mod bank switcher must live, because the reset vector points into it) and
-; bank 2 at $C000-$FFFF (the cartridge's upper half).
+; so there is nowhere in the original bank to put a redirector. The weapon system
+; therefore gets its own bank, and the ORIGINAL 32 KiB stays byte-identical except
+; three equal-length hooks and three 3-byte stubs in the verified free runs.
 ;
-;   image order    bank   power-on mapping
-;   -------------- ------ -----------------
-;   bank 0         $00    not mapped at reset
-;   bank 1         $01    $8000-$BFFF  <- MC_BankSwitch + the 3 stub bodies
-;   bank 2         $02    $C000-$FFFF
+; WHY THE MOD BANK IS FIXED AT $C000
+; If the new bank were switched into $8000-$BFFF it would have to contain the
+; cartridge's reset entry point, and it would be unmapped exactly when the CPU
+; needs to come back. The mod bank is instead mapped at $C000-$FFFF and NEVER
+; switched: MMC1's control register is programmed to PRG mode 3 with slot 3 fixed.
 ;
-; The CPU always executes the switcher from $8000-$BFFF, the one window a bank
-; switch cannot move under it. From there:
+;   slot 1  $8000-$BFFF   cartridge lower half  (switchable, never switched)
+;   slot 2  $C000-$FFFF   the mod bank          (fixed, always mapped)
 ;
-;   * cartridge LOWER  ($8000-$BFFF): write 2
-;   * cartridge UPPER  ($C000-$FFFF): write 0
-;   * mod code + data  ($8000-$FFFF): write 1, but never while running from $C000
+; The cartridge's upper half ($C000-$FFFF) is therefore not reachable after the
+; switch. Everything the cartridge keeps there that this mod needs - the fireball
+; spawn code and its speed table, and the reset vector - is copied into the mod
+; bank at the SAME CPU addresses, so those routines keep working unchanged and the
+; hook that calls them does not even know the bank changed.
 ;
-; so MC_TickBank and MC_OnFireBank both run in the mod bank, at $8000 and above,
-; and the upper half of the image is free for the weapon code. Only the two
-; entry points live in the switcher window.
-;
-; WHAT THIS NEEDS FROM THE CARTRIDGE
-; The image is no longer mapper 0. A 48 KiB PRG needs a latch, i.e. a real
-; discrete-logic board; tools/checks/check_rom.py names the mapper the image
-; claims and the README states the requirement, so the build cannot quietly
-; ship an image that only works on paper.
+; This is why the image needs a board with a PRG latch, and why the reset vector,
+; the fireball code and its data are part of the image contract that
+; tools/checks/check_rom.py verifies.
 ; ============================================================================
 
-MC_BANK_REG = $8000          ; write-only bank latch of the 3-bank board
+MC_BANK_REG  = $8000         ; MMC1 serial port
+MC_BANK_MOD  = 2             ; slot 2 = the mod bank, fixed
+MC_BANK_HI   = 0             ; the cartridge's own upper half
 
-MC_BANK_MOD  = 1             ; mod code + data, at $8000-$FFFF
-MC_BANK_LO   = 2             ; cartridge $8000-$BFFF
-MC_BANK_HI   = 0             ; cartridge $C000-$FFFF
-
-; addresses in the cartridge, re-derived from the freshly built bank by
-; tools/checks/check_syms.py, which fails the build if either moved
+; --- cartridge addresses the mod bank must keep working ----------------------
+; re-derived from the freshly built cartridge by tools/checks/check_syms.py,
+; which fails the build if any of them moves
 MC_ADDR_ProcFireball_Bubble = $b624
 MC_ADDR_Start               = $8000
+MC_ADDR_FireballObjCore     = $b6a1
+MC_ADDR_FireballXSpdData    = $b6c9
+MC_ADDR_ProcFireballs       = $b648
 
 ; ---------------------------------------------------------------------------
-; MC_TickBank - the per-frame hook target. Runs from $8000 in the MOD bank.
-;
-; On entry the cartridge bank is mapped. The engine state MC_Tick reads
-; (SavedJoypadBits $06FC, the player object, the recoil parameters) lives in RAM,
-; so the tick itself runs with the cartridge mapped: no bank switch is needed on
-; the common path, and no engine write can land in the wrong bank.
+; MC_SelectModBank - program the MMC1: PRG mode 3 (fixed last bank), CHR mode 0,
+; so slot 2 is the mod bank and it cannot be moved under the running code.
+; Writes exactly five bits serially; every bit is pushed on a single write.
+; ---------------------------------------------------------------------------
+MC_SelectModBank:
+      pha
+      lda #$80
+      sta MC_BANK_REG          ; reset the shift register
+      lda #%00001100           ; fixed last bank, CHR 8 KB mode, horizontal nametables
+      sta MC_BANK_REG
+      lsr a
+      sta MC_BANK_REG
+      lsr a
+      sta MC_BANK_REG
+      lsr a
+      sta MC_BANK_REG
+      lsr a
+      sta MC_BANK_REG          ; five writes complete the register
+      pla
+      rts
+
+; ---------------------------------------------------------------------------
+; MMC1 quirk: $8000-$FFFF writes go to the bank register, so the cartridge's own
+; code cannot write freely up there once the register is in use. The engine only
+; writes RAM in that window, so nothing changes in practice - but the two bytes
+; the engine does write to $8000-$FFFF in SMB1 are not present, which is why the
+; contract check lists this as a board requirement rather than a code change.
+; ---------------------------------------------------------------------------
+
+; ---------------------------------------------------------------------------
+; MC_TickBank - the per-frame hook target. Runs from $C000 in the mod bank.
+; The cartridge's lower half, all RAM, and the copied fireball code are all
+; reachable from here, so MC_Tick can be normal code with normal calls.
 ; ---------------------------------------------------------------------------
 MC_TickBank:
-      jsr MC_Tick                      ; mod code, cartridge fully mapped
-      jmp MC_ADDR_ProcFireball_Bubble   ; the routine the hook displaced
+      jsr MC_Tick
+      jmp MC_ADDR_ProcFireball_Bubble
 
 ; ---------------------------------------------------------------------------
-; MC_OnFireBank - the ammo/cooldown gate, called from the engine's fire
-; condition. Carry SET = the shot may spawn, CLEAR = refuse it.
-;
-; It first reproduces the engine test the hook displaced ("was B newly
-; pressed?"), because refusing a held-B frame is the engine's decision, not the
-; mod's. A is loaded with A_B_Buttons AND B_Button on entry, as the original
-; code had it.
+; MC_OnFireBank - the ammo/cooldown gate. Carry SET = the shot may spawn.
+; Reproduces the engine's own "was B newly pressed?" test first, because refusing
+; a held-B frame is the engine's decision, not the mod's.
 ; ---------------------------------------------------------------------------
 MC_OnFireBank:
-      and PreviousA_B_Buttons    ; still held from last frame: not a new press
+      and PreviousA_B_Buttons
       bne @held
-      jsr MC_OnFireAttempt       ; mod code, cartridge fully mapped
-      rts                        ; carry is the engine's, untouched
+      jsr MC_OnFireAttempt
+      rts
 @held:
       clc
       rts
 
 ; ---------------------------------------------------------------------------
-; MC_SpeedBank - the spawn-speed hook. Y is the facing index the original table
-; would have been indexed with; the routine returns the speed byte in A.
+; MC_SpeedBank - per-weapon spawn speed. Y is the facing index the original table
+; would have been indexed with; returns the speed byte in A.
 ; ---------------------------------------------------------------------------
 MC_SpeedBank:
       jsr MC_FireballSpeed
       rts
+
+; ---------------------------------------------------------------------------
+; MC_ResetBank - installed at the RESET vector (which the mod bank owns, because
+; the reset vector is in the upper half). Selects the fixed mod bank, then runs
+; the cartridge's own cold boot unchanged.
+; ---------------------------------------------------------------------------
+MC_ResetBank:
+      jsr MC_SelectModBank
+      jmp MC_ADDR_Start

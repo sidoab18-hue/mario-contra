@@ -288,7 +288,17 @@ def extract_defines(src_path: str) -> str:
     return '\n'.join(out)
 
 
-MAPPER = 1          # MMC1: the smallest board that offers a PRG bank register
+MAPPER = 1          # MMC1: the board that offers the PRG slot the mod bank needs
+# Cartridge code in the upper half that the mod bank still calls. It is copied
+# byte-for-byte to the same address in the mod bank, because after the switch the
+# cartridge's upper half is no longer mapped. Ranges are [start, end) in CPU space.
+COPY_TO_MOD_BANK = [
+    (0xB624, 0xB648, 'ProcFireball_Bubble entry'),
+    (0xB648, 0xB6A1, 'ProcFireballs'),
+    (0xB6A1, 0xB6C9, 'FireballObjCore'),
+    (0xB6C9, 0xB6CB, 'FireballXSpdData'),
+]
+
 MOD_BANK = 0        # the mod bank is bank 0 so that banks 1+2 map at power-on
 IMAGE_BANK_ORDER = (MOD_BANK,)   # the builder writes the mod bank first
 
