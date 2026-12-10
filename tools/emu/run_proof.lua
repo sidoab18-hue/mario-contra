@@ -39,6 +39,37 @@ end
 
 local function rd(a) return memory.readbyte(a) end
 
+-- How many distinct colours the emulator is actually putting on screen. Sampled
+-- on a grid rather than per pixel: enough to catch a flat or scrambled PPU, which
+-- is what a broken mapper/bank setup looks like.
+local function colour_count()
+  local seen, n, ok = {}, 0, false
+  pcall(function()
+    for y = 0, 239, 16 do
+      for x = 0, 255, 16 do
+        local r = gui.getscreenpixel(x, y, true)
+        if type(r) == "table" then
+          local key = tostring(r.r) .. "," .. tostring(r.g) .. "," .. tostring(r.b)
+          if not seen[key] then seen[key] = true; n = n + 1 end
+          ok = true
+        end
+      end
+    end
+  end)
+  if not ok then
+    -- fall back to the palette bytes the PPU has loaded
+    local pal, cnt = {}, 0
+    pcall(function()
+      for i = 0, 31 do
+        local v = memory.readbyte(0x3F00, "ppu") or 0
+        if not pal[v] then pal[v] = true; cnt = cnt + 1 end
+      end
+    end)
+    return cnt
+  end
+  return n
+end
+
 -- One place that knows how to get a frame onto disk. gui.savescreenshotas is
 -- the direct writer; if the video surface is not available (headless driver,
 -- broken GL context) we fall back to the GD image and write the PNG ourselves.
@@ -212,6 +243,10 @@ local hud_writes = 0
 local hud_prev = 0
 local recoil_frames = 0
 local last_mask = 0
+local engine_max = 0
+local mod_ticks = 0
+local prev_tick = nil
+local engine_hist = {}
 local lag_start = emu.lagcount()
 
 log("PROOF start rom_mode=" .. ROM_MODE .. " total_frames=" .. TOTAL)
@@ -253,6 +288,16 @@ while frames() < TOTAL do
     last_ammo[i] = a[i]
   end
   if rd(F.recoil) > 0 then recoil_frames = recoil_frames + 1 end
+  -- the boot probe: how far the cartridge's own engine got, and whether the mod
+  -- bank is reachable at all. A mod that never ticks means the bank switch is
+  -- broken even if every byte-level gate passed.
+  local es = rd(ENGINE.gameSub)
+  if es > engine_max then engine_max = es end
+  if f % 30 == 0 then engine_hist[#engine_hist + 1] = es end
+  local tk = rd(F.initFlag) + rd(F.weapon)
+  if prev_tick ~= nil and tk ~= prev_tick then mod_ticks = mod_ticks + 1 end
+  prev_tick = tk
+
   local hd = rd(F.hudDirty)
   if hd == 1 and hud_prev ~= 1 then hud_writes = hud_writes + 1 end
   hud_prev = hd
@@ -288,6 +333,28 @@ if om then om:write(table.concat(oam, "\n") .. "\n"); om:close() end
 
 local shooters = 0
 for _, v in ipairs(shots) do shooters = shooters + v end
+
+local probe = io.open(ev("boot_probe.json"), "wb")
+if probe then
+  probe:write(string.format([[{
+  "frames": %d,
+  "engine_max": %d,
+  "engine_sub": [%s],
+  "lag_frames": %d,
+  "world_number": %d,
+  "area_number": %d,
+  "player_x": %d,
+  "colours": %d,
+  "mod_ticks": %d
+}
+]], frames(), engine_max,
+    (function() local t = {} for i, v in ipairs(engine_hist) do t[i] = tostring(v) end
+       return table.concat(t, ",") end)(),
+    emu.lagcount() - lag_start,
+    rd(ENGINE.worldNumber) + 1, rd(ENGINE.areaNumber) + 1,
+    rd(ENGINE.playerX), colour_count(), mod_ticks))
+  probe:close()
+end
 
 local rep = io.open(ev("proof_report.json"), "wb")
 if rep then

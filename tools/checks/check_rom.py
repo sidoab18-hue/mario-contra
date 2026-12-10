@@ -30,6 +30,7 @@ import hashlib
 import sys
 
 CHR_SIZE = 8192
+MOD_MAPPER = 1        # MMC1: the board the 48 KiB image claims (see build_mod.py)
 
 
 def parse_sym(path: str) -> dict[str, int]:
@@ -67,7 +68,8 @@ def header_of(data: bytes) -> dict:
     }
 
 
-def expected_header(prg_bytes: int, chr_bytes: int, mirroring: str = 'horizontal') -> dict:
+def expected_header(prg_bytes: int, chr_bytes: int, mirroring: str = 'horizontal',
+                    mapper: int = 0) -> dict:
     """The only header this image may carry: mapper 0, NES 2.0 when needed."""
     prg_banks = prg_bytes // 16384
     chr_banks = chr_bytes // 8192
@@ -76,7 +78,7 @@ def expected_header(prg_bytes: int, chr_bytes: int, mirroring: str = 'horizontal
         'prg_bytes': prg_bytes,
         'chr_banks_8k': chr_banks,
         'chr_bytes': chr_bytes,
-        'mapper': 0,
+        'mapper': mapper,
         # mirroring comes from the reference cartridge, never from an assumption
         'mirroring': mirroring,
         # 2 PRG banks is expressible in plain iNES; anything larger needs NES 2.0
@@ -106,7 +108,10 @@ def main() -> int:
     if args.reference:
         ref = open(args.reference, 'rb').read()
         ref_mirroring = 'vertical' if (len(ref) > 6 and ref[6] & 1) else 'horizontal'
-    exp = expected_header(prg_bytes, CHR_SIZE, ref_mirroring)
+    # 32 KiB PRG is a plain NROM cartridge; a 48 KiB image needs a board with a
+    # PRG bank register, so the mapper is part of what each mode must prove.
+    exp = expected_header(prg_bytes, CHR_SIZE, ref_mirroring,
+                          mapper=MOD_MAPPER if args.mode == 'mod' else 0)
 
     for key in ('prg_bytes', 'chr_bytes', 'mapper', 'mirroring', 'nes2'):
         if hdr[key] != exp[key]:
@@ -134,10 +139,13 @@ def main() -> int:
     if args.mode == 'mod' and args.reference:
         ref = open(args.reference, 'rb').read()
         ref_prg = ref[16:16 + 32768]
+        # The cartridge occupies image banks 1 and 2 (see build_mod.py: the mod
+        # bank is bank 0 so banks 1+2 are what maps at power-on).
+        CART_OFF = 16 + 16384
         # The original bank may only differ inside the three same-length hooks and
         # the three free runs that hold the bank stubs. Every other byte must be
         # the cartridge's, which is what keeps every original address valid.
-        got = data[16:16 + 32768]
+        got = data[CART_OFF:CART_OFF + 32768]
         allowed = set()
         for lo, hi in [(0xAEFF, 0xB000), (0xB631, 0xB635), (0xB6AE, 0xB6B1)]:
             allowed.update(range(lo - 0x8000, hi - 0x8000))
@@ -157,8 +165,9 @@ def main() -> int:
         if data[-CHR_SIZE:] != ref[-CHR_SIZE:]:
             fails.append('CHR bank differs from the cartridge')
 
-        # vectors
-        vec = data[16 + 32768 - 6:16 + 32768]   # end of the FIRST bank
+        # vectors: they live at the top of the cartridge, i.e. at the end of PRG,
+        # because the cartridge is what is mapped at $FFFA on power-on
+        vec = data[16 + prg_bytes - 6:16 + prg_bytes]
         nmi = vec[0] | vec[1] << 8
         res = vec[2] | vec[3] << 8
         irq = vec[4] | vec[5] << 8
@@ -166,10 +175,15 @@ def main() -> int:
         for name, addr in (('NMI', nmi), ('RESET', res), ('IRQ', irq)):
             if not (0x8000 <= addr <= 0xFFFF):
                 fails.append(f'{name} vector ${addr:04X} is not in the PRG window')
+            elif not CART_OFF <= 16 + (addr - 0x8000 - 0x4000 if addr >= 0xC000
+                                       else addr - 0x8000) + 0x4000 <= 16 + prg_bytes:
+                fails.append(f'{name} vector ${addr:04X} does not point into the '
+                             f'cartridge, so power-on would run the wrong bank')
 
     if args.labels and args.mode == 'mod':
         sym = parse_sym(args.labels)
-        bank_start = 0x10000 + 32768  # second bank mapped at $C000
+        # the mod bank maps at $8000-$FFFF when it is selected, so its symbols
+        # must be in that window and must NOT point into the cartridge's bytes
         need = ('MC_Tick', 'MC_OnFireAttempt', 'MC_FireballSpeed')
         missing = [n for n in need if n not in sym]
         if missing:
@@ -177,9 +191,8 @@ def main() -> int:
         for n in need:
             if n in sym:
                 a = sym[n]
-                # must be outside the original bank window AND inside the extra PRG
-                if a < 0x10000:
-                    fails.append(f'{n} assembled at ${a:04X} (inside the original PRG)')
+                if not 0x8000 <= a <= 0xFFFF:
+                    fails.append(f'{n} assembled at ${a:04X}, outside the bank window')
         print('mod symbols: ' + ', '.join(f'{n}=${sym[n]:04X}' for n in need if n in sym))
 
     print(f'sha256: {hashlib.sha256(data).hexdigest()}')
