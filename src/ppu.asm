@@ -138,8 +138,9 @@ vblank_service:
         lda #0
         sta hud_qidx
 @done:
-        lda #0
+        lda #8              ; EXPERIMENT: 8px vertical scroll offset
         sta PPUSCROLL
+        lda #0
         sta PPUSCROLL
         lda ppu_ctrl_sh
         sta PPUCTRL
