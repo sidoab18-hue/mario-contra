@@ -294,7 +294,10 @@ def stitch(bank0: bytes, bank1: bytes, chr_: bytes, ref_header: bytes) -> bytes:
         sys.exit(f'FATAL: the extra bank needs {prg_banks - 2} banks, mapper 0 allows 1')
     header[4] = prg_banks
     header[5] = CHR_SIZE // 8192
-    header[6] = header[6] & 0xF0          # mapper low nibble 0, keep mirroring
+    # byte 6: low nibble = mirroring / battery / trainer / four-screen, high
+    # nibble = mapper bits 0-3. Keep the cartridge's low nibble, force mapper 0.
+    # (Masking with 0xF0 here would have silently flipped the mirroring bit.)
+    header[6] = header[6] & 0x0F
     header[7] = 0x08                      # NES 2.0 (needed once PRG > 32 KiB)
     header[8] = 0x00                      # mapper high nibble / submapper
     bank1_padded = bank1 + b'\xff' * (PRG_BANK - len(bank1))
