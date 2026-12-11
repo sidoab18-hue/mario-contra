@@ -26,24 +26,34 @@ local trace = io.open(OUT .. "/apu.csv", "wb")
 local evts  = io.open(OUT .. "/events.txt", "wb")
 trace:write("frame,reg,val\n")
 
--- pad bits are the console's own: right=1 left=2 down=4 up=8 start=16 select=32 B=64 A=128
-local PAD = { right=1, left=2, down=4, up=8, start=16, select=32, b=64, a=128 }
+-- Button names FCEUX actually accepts. Upper-case Start/Select/Right/B are
+-- silently ignored, which is how an earlier run sat on the title screen for 420
+-- frames and reported success. tools/emu/pad_selftest.lua proves these work.
+local PAD = {
+  right = 0x01, left = 0x02, down = 0x04, up = 0x08,
+  start = 0x10, select = 0x20, B = 0x40, A = 0x80,
+}
 local function pad(t)
   local v = 0
   for k, bit in pairs(PAD) do if t[k] then v = v + bit end end
   return v
 end
 
--- start the game, walk in, then press SELECT three separate times
+-- Start the game, wait out the level card, walk, then three SELECT presses each
+-- followed by fire, so the weapon has something to act on.
 local script = {
-  {   1, 120, {} },
-  { 121, 200, { start = true } },
-  { 201, 260, {} },
-  { 261, 470, { right = true } },
-  { 301, 316, { right = true, select = true } },
-  { 341, 356, { right = true, select = true } },
-  { 381, 396, { right = true, select = true } },
-  { 401, 470, { right = true, b = true } },
+  {    1,  40, {} },
+  {   41,  52, { start = true } },                     -- leave the title screen
+  {   53, 150, {} },                                   -- level card
+  {  151, 260, { right = true } },                     -- walk into 1-1
+  {  261, 274, { right = true, select = true } },      -- SELECT 1
+  {  275, 320, { right = true } },
+  {  321, 340, { right = true, B = true } },           -- fire
+  {  341, 354, { right = true, select = true } },      -- SELECT 2
+  {  355, 400, { right = true } },
+  {  401, 420, { right = true, B = true } },           -- fire
+  {  421, 434, { right = true, select = true } },      -- SELECT 3
+  {  435, 560, { right = true } },
 }
 local function input_for(f)
   local t = {}
@@ -66,10 +76,23 @@ end
 pcall(function() emu.speedmode("normal") end)
 
 local prev = 0
+local level_started = false
 for f = 1, TOTAL do
   local tab = input_for(f)
   pcall(function() joypad.set(1, tab) end)
   emu.frameadvance()
+
+  -- the honest signal that 1-1 is running: the area parser has finished
+  -- ($0E the engine subroutine is non-zero) and the player object has been
+  -- placed at a sane X inside the screen ($86). Both are zero on the title
+  -- screen and during the level card.
+  local eng = memory.readbyte(0x000E)
+  local px = memory.readbyte(0x0086)
+  if not level_started and eng ~= 0 and px >= 8 and px <= 240 then
+    level_started = true
+    log:write(string.format("level started at frame %d\n", f))
+    log:flush()
+  end
 
   local w = memory.readbyte(0x47)
   if w ~= prev then
@@ -83,5 +106,6 @@ for f = 1, TOTAL do
     end)
   end
 end
-log:write(TAG .. " done, " .. TOTAL .. " frames\n")
+log:write(TAG .. " done, " .. TOTAL .. " frames, level_started="
+          .. tostring(level_started) .. "\n")
 log:close(); trace:close(); evts:close()

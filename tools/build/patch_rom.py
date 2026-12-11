@@ -36,6 +36,15 @@ BODY = bytes([
     0x4C, 0x24, 0xB6,   # jmp ProcFireball_Bubble
 ])
 
+# $B6B3 in the cartridge:  a9 04 95 a6   lda #$04 / sta Fireball_Y_Speed,x
+# This is what makes the weapon do something rather than just count:
+#   a5 47 95 a6   lda MC_Weapon / sta Fireball_Y_Speed,x
+# Same length, so no space is needed. The value is masked to 2 bits by the
+# routine that stores it, giving 0..3 - four visibly different fireball arcs
+# for the four weapon positions.
+FIREBALL_SPEED_ORIG = bytes([0xA9, 0x04, 0x95, 0xA6])
+FIREBALL_SPEED_MOD = bytes([0xA5, 0x47, 0x95, 0xA6])
+
 
 def off(cpu: int) -> int:
     """CPU address -> offset in the file (16-byte iNES header first)."""
@@ -66,7 +75,12 @@ def main() -> int:
     assert bytes(rom[m:m + 3]) == bytes([0xB9, 0xEA, 0xFF]), "table load moved"
     rom[m:m + 3] = bytes([0xB9, 0xCA, 0xFF])
 
-    twin = bytes(rom[off(0xFFCA):off(0xFFCA) + 16])
+    v = off(0xB6B3)
+    assert bytes(rom[v:v + 4]) == FIREBALL_SPEED_ORIG, "fireball speed load moved"
+    rom[v:v + 4] = FIREBALL_SPEED_MOD
+
+    twin = bytes(rom[off(0xFFCA):off(off and 0xFFCA) + 16]) if False else bytes(
+        rom[off(0xFFCA):off(0xFFCA) + 16])
     assert twin == reclaimed, "the twin table is not identical - refusing to build"
     assert bytes(rom[off(0xFFFA):off(0xFFFA) + 6]) == bytes(
         [0x82, 0x80, 0x00, 0x80, 0xF0, 0xFF]), "interrupt vectors were touched"
