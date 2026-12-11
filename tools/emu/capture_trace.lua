@@ -11,6 +11,12 @@
 -- env: OUT=<dir> TAG=<name> FRAMES=<n>
 -- ============================================================================
 local OUT   = os.getenv("OUT") or "/tmp/capture"
+-- FCEUX changes its working directory before the script runs, so a relative
+-- OUT would resolve somewhere else and the first io.open would return nil.
+if OUT:sub(1, 1) ~= "/" then
+  local pwd = os.getenv("PWD") or "."
+  OUT = pwd .. "/" .. OUT
+end
 local TAG   = os.getenv("TAG") or "run"
 local TOTAL = tonumber(os.getenv("FRAMES") or "420")
 os.execute("mkdir -p " .. OUT .. "/frames")

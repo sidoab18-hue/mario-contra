@@ -34,7 +34,7 @@ jobs:
       - name: record the original cartridge
         run: |
           mkdir -p out/orig
-          OUT=out/orig TAG=orig FRAMES=420 \
+          OUT=$PWD/out/orig TAG=orig FRAMES=420 \
             xvfb-run -a fceux --loadlua tools/emu/capture_trace.lua drive.nes || true
           test -s out/orig/apu.csv || { echo "no APU trace was written"; exit 1; }
           test "$(ls out/orig/frames | wc -l)" -gt 100 || { echo "no frames"; exit 1; }
@@ -43,7 +43,7 @@ jobs:
       - name: record the modded cartridge
         run: |
           mkdir -p out/mod
-          OUT=out/mod TAG=mod FRAMES=420 \
+          OUT=$PWD/out/mod TAG=mod FRAMES=420 \
             xvfb-run -a fceux --loadlua tools/emu/capture_trace.lua build/mario-contra-smb.nes || true
           test -s out/mod/apu.csv || { echo "no APU trace was written"; exit 1; }
           test "$(ls out/mod/frames | wc -l)" -gt 100 || { echo "no frames"; exit 1; }
