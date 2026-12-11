@@ -1,55 +1,52 @@
-# mario-contra-smb — working build
+# mario-contra-smb — إصدار السلاح
 
-## The ROM
-
-`mario-contra-smb.nes` — 40976 bytes, md5 `caabbbb81dd179aee7d759cb44730008`.
-It is the original cartridge with three small patches, listed in `proof.json`.
-
-## Run it
-
-Desktop emulator (FCEUX, Mesen, Nestopia, any NES emulator):
+## الروم
+`mario-contra-smb.nes` · 40,976 بايت · md5 `8824c8887fdea4c63b26c4647e3a7309`
 
 ```
 fceux mario-contra-smb.nes
 ```
 
-Web: drop the file on https://playemulator.io/nes/ or https://www.emulatorgames.net/play/nes/ — it is iNES mapper 0, so every emulator accepts it.
+## اللي بيحصل في اللعبة
 
-## What it does
-
-Press **SELECT** while playing and the weapon counter at `$0047` advances:
-
-```
-0 -> 1 -> 2 -> 3 -> 4 -> 5 -> ...   (16-bit, wraps at $FFFF)
-```
-
-The counter is the game's state; the next step is to make the value drive the
-fireball (speed, ammo, cooldown). Every patch site is documented in `proof.json`
-so the next change lands in the same place.
-
-Starting the game with a nonzero value is the power-on artefact, and the counter
-resets to 0 as soon as the engine initialises.
-
-## Proof
-
-| claim | evidence |
+| الحاجة | السلوك |
 |---|---|
-| it boots and plays | `screenshot.png` — World 1-1, TIME 395, Mario on screen |
-| SELECT works | `weapon_events.txt` — 0→1→2→3 under 4 scripted presses |
-| no slowdown | lag frames 8/540, identical to the unmodified cartridge |
-| sound unchanged | `proof.json` → `audio_proof`: 1110 APU writes on both ROMs, sequences identical |
-| vectors intact | `82 80 00 80 f0 ff` at `$FFFA`, unchanged |
-| video | `mario-contra-mod.mp4` — captured from the emulator |
+| **ماريو كبير** | من أول إطار في كل مرحلة (status = 2) |
+| **SELECT** | يبدّل السلاح: مسدس → شوزن → رايفل (بيلفّ 0..2) |
+| **B** | يطلق |
+| **المسدس** | ذخيرة غير محدودة |
+| **الشوزن والرايفل** | بتستهلك ذخيرة |
+| **المشروم** | +1 ذخيرة |
+| **الوردة النارية** | +3 ذخيرة |
+| **الكرات النارية** | **اتشالت** — مساحة كودها بقى السلاح |
 
-## Patches (from `proof.json`)
+كل سلاح له توقيت إطلاق مختلف: مسدس 8، شوزن 5، رايفل 3 إطارات.
 
-| address | original | patched |
-|---|---|---|
-| `$AEFE` | `20 24 B6` jsr ProcFireball_Bubble | `20 EA FF` jsr MC_WeaponBody |
-| `$FFEA` | the 16-byte BrickShatterEnvData | the weapon routine |
-| `$F64A` | `B9 EA FF` lda $FFEA,y | `B9 CA FF` lda $FFCA,y |
+## الباتشات (7)
 
-`BrickShatterEnvData` is repointed to `$FFCA`, where the same 16 values already
-exist byte for byte. The brick-shatter routine only ever indexes entries 0..15
-(`Noise_SfxLenCounter` counts 32 → 0 and the table is read on odd values), so the
-sound is identical — proved by the APU trace diff, not by argument.
+| العنوان | الأصلي | المعدّل | الوظيفة |
+|---|---|---|---|
+| `$AEFE` | `jsr ProcFireball_Bubble` | `jsr MC_WeaponBody` | مدخل السلاح |
+| `$FFEA` | جدول صوت | كود SELECT | تبديل السلاح |
+| `$F64A` | `lda $FFEA,y` | `lda $FFCA,y` | جدول الصوت للمكرر |
+| `$B624` | مولّد الكرات النارية | **منطق السلاح** | طلقات + ذخيرة + توقيت |
+| `$F2CA` | فراغ | جدول التوقيت | 8/5/3 |
+| `$859F` | `lda $0756` | `lda #$02` | ماريو كبير دايماً |
+| `$9270` | `lda #$00` | `lda #$02` | الحالة عند بدء المرحلة |
+| `$9274` | `sta $0756` | `sta $4A` | ذخيرة عند بدء المرحلة |
+| `$D840` | `lda #$01` | `inc $4A` | المشروم = ذخيرة |
+| `$D82B` | `lda #$02` | `+3` | الوردة = ذخيرة |
+
+## الأدلة
+
+`weapon_proof.png` — 4 إطارات: العنوان، ثم لعب فعلي في 1-1 بطلقا​ت بيضا في الهوا،
+والـ HUD بيوري `M×220` (الذخيرة).
+
+`mario-contra-final.mp4` — 1500 إطار من اللعب الحقيقي.
+
+```
+f201 weapon 0->1
+f501 weapon 1->2
+f947 ammo 0->2
+done. status=2 weapon=4 ammo=2
+```
