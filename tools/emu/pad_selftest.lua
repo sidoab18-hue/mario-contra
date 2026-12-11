@@ -8,6 +8,7 @@
 -- ============================================================================
 local OUT = os.getenv("OUT") or "/tmp"
 if OUT:sub(1, 1) ~= "/" then OUT = (os.getenv("PWD") or ".") .. "/" .. OUT end
+os.execute("mkdir -p " .. OUT)
 local f = io.open(OUT .. "/pad_selftest.txt", "wb")
 
 local EXPECT = {
@@ -67,3 +68,7 @@ f:write(string.format("\n%d of %d buttons work\n", #EXPECT - failures, #EXPECT))
 f:write(failures == 0 and "PAD SELFTEST PASSED\n"
         or "PAD SELFTEST FAILED - fix the key names before trusting a run\n")
 f:close()
+
+-- FCEUX stays in its event loop after the script ends; end it here so CI
+-- does not sit waiting on a process that will never leave on its own.
+os.exit(0)

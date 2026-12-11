@@ -37,7 +37,7 @@ jobs:
         run: |
           mkdir -p out/pad
           OUT=$PWD/out/pad \
-            xvfb-run -a fceux --loadlua tools/emu/pad_selftest.lua drive.nes || true
+            timeout 180 xvfb-run -a fceux --loadlua tools/emu/pad_selftest.lua drive.nes || true
           cat out/pad/pad_selftest.txt
           grep -q "PAD SELFTEST PASSED" out/pad/pad_selftest.txt
 
@@ -45,7 +45,7 @@ jobs:
         run: |
           mkdir -p out/orig
           OUT=$PWD/out/orig TAG=orig FRAMES=420 \
-            xvfb-run -a fceux --loadlua tools/emu/capture_trace.lua drive.nes || true
+            timeout 180 xvfb-run -a fceux --loadlua tools/emu/capture_trace.lua drive.nes || true
           test -s out/orig/apu.csv || { echo "no APU trace was written"; exit 1; }
           test "$(ls out/orig/frames | wc -l)" -gt 100 || { echo "no frames"; exit 1; }
           echo "original: $(wc -l < out/orig/apu.csv) APU writes, $(ls out/orig/frames|wc -l) frames"
@@ -54,7 +54,7 @@ jobs:
         run: |
           mkdir -p out/mod
           OUT=$PWD/out/mod TAG=mod FRAMES=420 \
-            xvfb-run -a fceux --loadlua tools/emu/capture_trace.lua build/mario-contra-smb.nes || true
+            timeout 180 xvfb-run -a fceux --loadlua tools/emu/capture_trace.lua build/mario-contra-smb.nes || true
           test -s out/mod/apu.csv || { echo "no APU trace was written"; exit 1; }
           test "$(ls out/mod/frames | wc -l)" -gt 100 || { echo "no frames"; exit 1; }
           echo "modded  : $(wc -l < out/mod/apu.csv) APU writes, $(ls out/mod/frames|wc -l) frames"

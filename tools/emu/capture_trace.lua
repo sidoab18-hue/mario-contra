@@ -109,3 +109,7 @@ end
 log:write(TAG .. " done, " .. TOTAL .. " frames, level_started="
           .. tostring(level_started) .. "\n")
 log:close(); trace:close(); evts:close()
+
+-- FCEUX stays in its event loop after the script ends; end it here so CI
+-- does not sit waiting on a process that will never leave on its own.
+os.exit(0)
