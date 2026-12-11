@@ -1,10 +1,8 @@
-# generated / scratch
 asm6f
 asm6
 ev*/
+out/
 evidence/
-build/
-*.nes
+build/*.nes
 *.lst
-*.o
 __pycache__/

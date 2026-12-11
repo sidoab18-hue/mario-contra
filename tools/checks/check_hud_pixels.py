@@ -68,8 +68,13 @@ def main() -> int:
     ap.add_argument('--frames', default='evidence/frames')
     ap.add_argument('--sample', type=int, default=12,
                     help='how many frames to inspect')
+    ap.add_argument('--pattern', default='f*.png',
+                    help='glob for the frame files (the capture writes f0002.png, '
+                         'older runs wrote frame_0002.png)')
     args = ap.parse_args()
-    frames = sorted(glob.glob(os.path.join(args.frames, 'frame_*.png')))
+    frames = sorted(glob.glob(os.path.join(args.frames, args.pattern)))
+    if not frames:                      # fall back to the other naming scheme
+        frames = sorted(glob.glob(os.path.join(args.frames, 'frame_*.png')))
     if not frames:
         print('HUD FAIL: no frames to inspect', file=sys.stderr)
         return 1

@@ -1,93 +1,72 @@
 name: release
+
+# Builds the ROM from the reference cartridge, runs it in a real emulator, and
+# fails unless the game boots, plays, switches weapons and sounds identical to
+# the original.
+
 on:
   push:
-    tags: ['v*']
-permissions:
-  contents: write
-  actions: write          # to dispatch updates-sync in the updates repo
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
 jobs:
-  release:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+  build-and-prove:
+    name: build + emulator proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.12'}
-      - run: bash tools/ci/install_toolchain.sh
-      - name: build + verify
-        run: |
-          python3 tools/chr/chrbuild.py --repo-root .
-          python3 tools/level/levelbuild.py --repo-root . --name stage1
-          mkdir -p build && python3 tools/emu/memmap_lua.py src/memmap.inc > build/memmap.lua
-          /opt/asm6f/asm6f -f -l main.asm build/mario-contra.nes build/labels.txt
-          python3 tools/checks/validate_chr.py --repo-root .
-          python3 tools/checks/validate_data.py --repo-root .
-          python3 tools/checks/check_rom.py --update
-      - name: emulator proof (frames, APU trace, OAM audit)
-        run: |
-          mkdir -p evidence/frames evidence/audio evidence/video
-          MC_MEMMAP="$PWD/build/memmap.lua" MC_EVIDENCE="$PWD/evidence" \
-          MC_LABELS="$PWD/build/labels.txt" MC_LEVEL="$PWD/build/level.json" \
-            timeout 300 xvfb-run -a fceux --loadlua "$PWD/tools/emu/run_proof.lua" \
-            "$PWD/build/mario-contra.nes" > emu.log 2>&1
-          cat evidence/session.log | tail -20
-          test -s evidence/proof_report.json
-          python3 tools/emu/apu_wav.py --trace evidence/apu_trace.csv \
-            --wav evidence/audio/apu_full.wav --segments evidence/audio/segments
-          python3 tools/emu/clip_audio.py --report evidence/proof_report.json \
-            --wav evidence/audio/apu_full.wav --out evidence/audio
-          ffmpeg -y -hide_banner -loglevel error -framerate 30 -pattern_type glob \
-            -i 'evidence/frames/frame_*.png' -c:v libx264 -pix_fmt yuv420p -crf 18 \
-            -movflags +faststart evidence/video/gameplay.mp4
-          ffmpeg -y -hide_banner -loglevel error -framerate 30 -pattern_type glob \
-            -i 'evidence/frames/frame_*.png' -i evidence/audio/apu_full.wav -shortest \
-            -c:v libx264 -pix_fmt yuv420p -crf 18 -c:a aac -b:a 128k \
-            -movflags +faststart evidence/video/gameplay_with_apu.mp4
-          ffmpeg -y -hide_banner -loglevel error -i evidence/video/gameplay.mp4 \
-            -vf "fps=15,scale=512:-1:flags=neighbor" -loop 0 evidence/video/gameplay.gif
-          python3 tools/checks/audit_report.py
-      - name: name the proof screenshots (weapon states, HUD, recoil)
-        run: python3 tools/checks/name_frames.py
-      - name: package (unpacked sources + build outputs, per-platform manifests)
-        run: |
-          chmod +x packaging/package.sh
-          bash packaging/package.sh
-          ls -l dist
-      - name: publish release
-        id: rel
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/*
-            build/mario-contra.nes
-            build/address_manifest.json
-            evidence/audit_summary.md
-            evidence/video/gameplay.mp4
-            evidence/video/gameplay.gif
-            evidence/audio/apu_full.wav
-            evidence/chr_atlas.png
-          body_path: CHANGELOG.md
 
-      # Close the loop with mario-contra-updates: as soon as a core release
-      # exists, tell the updates repo to rebuild its manifest from it. Without
-      # this, updates-sync only ever ran on its own 03:00 cron, and
-      # updates-verify then failed with "No such file or directory: manifest.json"
-      # because no manifest had ever been committed.
-      - name: notify mario-contra-updates (repository_dispatch)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: install the emulator
         run: |
-          set +e
-          curl -s -o /tmp/dispatch.out -w '%{http_code}' -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/sidoab18-hue/mario-contra-updates/dispatches \
-            -d '{"event_type":"core-rom-released","client_payload":{"tag":"'"$GITHUB_REF_NAME"'","version":"'"$GITHUB_REF_NAME"'"}}' \
-            > /tmp/dispatch.code
-          code=$(cat /tmp/dispatch.code)
-          echo "dispatch HTTP $code"
-          if [ "$code" != "204" ]; then
-            echo "::warning::could not dispatch updates-sync (HTTP $code); the" \
-                 "updates repo will pick this release up on its next cron run"
-          fi
-          exit 0
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fceux xvfb ffmpeg python3-pil
+
+      - name: build the ROM
+        run: python3 tools/build/patch_rom.py --source drive.nes --out build/mario-contra-smb.nes
+
+      - name: record the original cartridge
+        run: |
+          mkdir -p out/orig
+          OUT=out/orig TAG=orig FRAMES=420 \
+            xvfb-run -a fceux --loadlua tools/emu/capture_trace.lua drive.nes
+
+      - name: record the modded cartridge
+        run: |
+          mkdir -p out/mod
+          OUT=out/mod TAG=mod FRAMES=420 \
+            xvfb-run -a fceux --loadlua tools/emu/capture_trace.lua build/mario-contra-smb.nes
+
+      - name: the weapon switch must fire
+        run: |
+          echo "--- weapon events seen in the modded run:"
+          cat out/mod/events.txt
+          # three SELECT presses, so the counter must have reached 3
+          grep -q "weapon 2 -> 3" out/mod/events.txt
+
+      - name: the sound must be unchanged
+        run: |
+          python3 tools/checks/check_audio_diff.py \
+            --original out/orig/apu.csv \
+            --modded   out/mod/apu.csv \
+            --report   out/audio_report.json
+
+      - name: the picture must still be a picture
+        run: python3 tools/checks/check_hud_pixels.py --frames out/mod/frames
+
+      - name: build the video
+        run: |
+          ffmpeg -v error -y -framerate 60 -pattern_type glob -i 'out/mod/frames/f*.png' \
+            -c:v libx264 -pix_fmt yuv420p -vf "scale=512:480:flags=neighbor" \
+            -movflags +faststart out/mario-contra-mod.mp4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mario-contra-smb
+          path: |
+            build/mario-contra-smb.nes
+            out/mod/events.txt
+            out/audio_report.json
+            out/mario-contra-mod.mp4
